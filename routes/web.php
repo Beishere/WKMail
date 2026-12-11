@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\KategoriSumberController;
 use App\Http\Controllers\Admin\KodeBidangController;
 use App\Http\Controllers\Admin\PenggunaController;
+use App\Http\Controllers\Admin\RegistrasiSuratEksternalController;
 use App\Http\Controllers\Admin\TemplateSuratController;
 use App\Http\Controllers\Admin\UnitController;
 use App\Http\Controllers\Auth\LoginController;
@@ -30,17 +31,32 @@ Route::middleware('auth')->group(function () {
 
     // ---------------------------------------------------------------- Surat (umum)
     Route::get('/surat', [SuratController::class, 'index'])->name('surat.index');
-    Route::get('/surat/buat', [SuratController::class, 'create'])->name('surat.create');
-    Route::post('/surat', [SuratController::class, 'store'])->name('surat.store');
-    Route::post('/surat/hapus-terpilih', [SuratController::class, 'destroyBulk'])->name('surat.destroy-bulk');
-    Route::post('/surat/word-draf', [SuratController::class, 'unduhDraftWord'])->name('surat.word-draft');
-    Route::post('/surat/import-word', [SuratController::class, 'importWord'])->name('surat.import-word');
+    Route::get('/surat/eksternal/buat', [RegistrasiSuratEksternalController::class, 'create'])
+        ->middleware('role:admin')->name('surat.eksternal.create');
+    Route::post('/surat/eksternal', [RegistrasiSuratEksternalController::class, 'store'])
+        ->middleware('role:admin')->name('surat.eksternal.store');
+    Route::get('/surat/{surat}/eksternal/perbaiki', [RegistrasiSuratEksternalController::class, 'edit'])
+        ->middleware('role:admin')->name('surat.eksternal.edit');
+    Route::put('/surat/{surat}/eksternal', [RegistrasiSuratEksternalController::class, 'update'])
+        ->middleware('role:admin')->name('surat.eksternal.update');
+
+    // ---------------------------------------------------------------- Pengirim Internal
+    Route::middleware('role:pengirim')->group(function () {
+        Route::get('/surat/buat', [SuratController::class, 'create'])->name('surat.create');
+        Route::post('/surat', [SuratController::class, 'store'])->name('surat.store');
+        Route::get('/surat/buat-dengan-editor', [SuratController::class, 'createEditor'])->name('surat.editor.create');
+        Route::post('/surat/buat-dengan-editor', [SuratController::class, 'storeEditor'])->name('surat.editor.store');
+        Route::post('/surat/word-draf', [SuratController::class, 'unduhDraftWord'])->name('surat.word-draft');
+        Route::post('/surat/import-word', [SuratController::class, 'importWord'])->name('surat.import-word');
+        Route::get('/surat/{surat}/revisi', [SuratController::class, 'edit'])->name('surat.edit');
+        Route::put('/surat/{surat}', [SuratController::class, 'update'])->name('surat.update');
+        Route::delete('/surat/{surat}', [SuratController::class, 'destroy'])->name('surat.destroy');
+        Route::delete('/lampiran/{lampiran}', [SuratController::class, 'hapusLampiran'])->name('lampiran.destroy');
+        Route::get('/template/{template}/render', [SuratController::class, 'renderTemplate'])->name('template.render');
+    });
+
     Route::get('/surat/{surat}/word', [SuratController::class, 'unduhWord'])->name('surat.word');
-    Route::get('/surat/{surat}/revisi', [SuratController::class, 'edit'])->name('surat.edit');
-    Route::put('/surat/{surat}', [SuratController::class, 'update'])->name('surat.update');
-    Route::delete('/surat/{surat}', [SuratController::class, 'destroy'])->name('surat.destroy');
-    Route::delete('/lampiran/{lampiran}', [SuratController::class, 'hapusLampiran'])->name('lampiran.destroy');
-    Route::get('/template/{template}/render', [SuratController::class, 'renderTemplate'])->name('template.render');
+    Route::get('/surat/{surat}/tanda-tangan', [SuratController::class, 'tandaTangan'])->name('surat.signature');
     Route::get('/surat/{surat}', [SuratController::class, 'show'])->name('surat.show');
     Route::get('/lampiran/{lampiran}/unduh', [SuratController::class, 'unduh'])->name('lampiran.unduh');
     Route::get('/template/{template}/kop', [SuratController::class, 'kop'])->name('template.kop');
@@ -76,11 +92,11 @@ Route::middleware('auth')->group(function () {
     // ---------------------------------------------------------------- Wakil Rektor & Unit Teknis
     Route::middleware('role:wakil_rektor,unit_teknis')->group(function () {
         Route::get('/disposisi', [DisposisiController::class, 'index'])->name('disposisi.index');
-        Route::post('/disposisi/{disposisi}/teruskan', [DisposisiController::class, 'teruskan'])
-            ->middleware('role:wakil_rektor')->name('disposisi.teruskan');
         Route::post('/disposisi/{disposisi}/progres', [DisposisiController::class, 'progres'])->name('disposisi.progres');
         Route::post('/disposisi/{disposisi}/selesai', [DisposisiController::class, 'selesai'])->name('disposisi.selesai');
     });
+    Route::post('/disposisi/{disposisi}/teruskan', [DisposisiController::class, 'teruskan'])
+        ->middleware('role:admin,wakil_rektor')->name('disposisi.teruskan');
 
     // ---------------------------------------------------------------- Laporan
     Route::middleware('role:admin,rektor')->group(function () {
@@ -98,5 +114,7 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/profil', [ProfilController::class, 'edit'])->name('profil.edit');
     Route::put('/profil', [ProfilController::class, 'update'])->name('profil.update');
+    Route::put('/profil/tanda-tangan', [ProfilController::class, 'updateSignature'])->name('profil.signature.update');
+    Route::get('/profil/tanda-tangan', [ProfilController::class, 'signature'])->name('profil.signature.show');
     Route::put('/profil/password', [ProfilController::class, 'password'])->name('profil.password');
 });

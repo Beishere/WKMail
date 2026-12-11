@@ -39,7 +39,9 @@ class DashboardController extends Controller
                 ['label' => 'Selesai', 'value' => ($perStatus[Surat::SELESAI] ?? 0) + ($perStatus[Surat::DIARSIPKAN] ?? 0), 'color' => 'emerald', 'icon' => 'check-circle'],
             ];
             $data['antrian'] = Surat::with('pengirim.unit')->where('status_terkini', Surat::TERKIRIM)
-                ->orderByRaw("CASE WHEN sifat_surat = 'Urgent' THEN 0 ELSE 1 END")->oldest()->limit(6)->get();
+                ->orderByRaw("CASE WHEN sifat_surat = 'Urgent' THEN 0 ELSE 1 END")
+                ->orderByRaw('COALESCE(tanggal_diterima, created_at) DESC')
+                ->orderByDesc('id_surat')->limit(6)->get();
             $data['antrianJudul'] = 'Antrian Validasi Surat';
             $data['perSumber'] = Surat::whereNotNull('kode_sumber')->selectRaw('kode_sumber, count(*) as jumlah')
                 ->groupBy('kode_sumber')->pluck('jumlah', 'kode_sumber');
@@ -51,7 +53,9 @@ class DashboardController extends Controller
                 ['label' => 'Selesai', 'value' => ($perStatus[Surat::SELESAI] ?? 0) + ($perStatus[Surat::DIARSIPKAN] ?? 0), 'color' => 'emerald', 'icon' => 'check-circle'],
             ];
             $data['antrian'] = Surat::with('pengirim.unit')->whereIn('status_terkini', [Surat::DIVALIDASI, Surat::DIBACA])
-                ->orderByRaw("CASE WHEN sifat_surat = 'Urgent' THEN 0 ELSE 1 END")->oldest('tanggal_diterima')->limit(6)->get();
+                ->orderByRaw("CASE WHEN sifat_surat = 'Urgent' THEN 0 ELSE 1 END")
+                ->orderByRaw('COALESCE(tanggal_diterima, created_at) DESC')
+                ->orderByDesc('id_surat')->limit(6)->get();
             $data['antrianJudul'] = 'Surat Menunggu Disposisi';
         } elseif ($user->isWakilRektor() || $user->isUnitTeknis()) {
             $disp = fn () => Disposisi::query()->untuk($user);
@@ -62,15 +66,27 @@ class DashboardController extends Controller
                 ['label' => 'Selesai', 'value' => $disp()->where('status', Surat::SELESAI)->count(), 'color' => 'emerald', 'icon' => 'check-circle'],
             ];
             $data['disposisiAktif'] = $disp()->with('surat.pengirim.unit', 'pemberi')
-                ->whereNotIn('status', [Surat::SELESAI])->orderBy('batas_waktu')->latest('tanggal_disposisi')->limit(6)->get();
+                ->whereNotIn('status', [Surat::SELESAI])
+                ->orderByRaw(
+                    "CASE WHEN (SELECT sifat_surat FROM surat WHERE surat.id_surat = disposisi.id_surat) = ? THEN 0 ELSE 1 END",
+                    ['Urgent']
+                )
+                ->orderByDesc('disposisi.tanggal_disposisi')
+                ->orderByDesc('disposisi.id_disposisi')
+                ->limit(6)->get();
         } else {
             $data['stats'] = [
                 ['label' => 'Total Surat Saya', 'value' => $base()->count(), 'color' => 'brand', 'icon' => 'document'],
                 ['label' => 'Perlu Revisi', 'value' => $perStatus[Surat::PERLU_REVISI] ?? 0, 'color' => 'rose', 'icon' => 'arrow-uturn'],
-                ['label' => 'Dalam Proses', 'value' => $base()->whereNotIn('status_terkini', [Surat::PERLU_REVISI, Surat::SELESAI, Surat::DIARSIPKAN])->count(), 'color' => 'amber', 'icon' => 'clock'],
+                ['label' => 'Dalam Proses', 'value' => $base()->whereNotIn('status_terkini', [
+                    Surat::PERLU_REVISI, Surat::SELESAI, Surat::DIARSIPKAN,
+                ])->count(), 'color' => 'amber', 'icon' => 'clock'],
                 ['label' => 'Selesai', 'value' => ($perStatus[Surat::SELESAI] ?? 0) + ($perStatus[Surat::DIARSIPKAN] ?? 0), 'color' => 'emerald', 'icon' => 'check-circle'],
             ];
-            $data['antrian'] = $base()->with('pengirim.unit')->latest()->limit(6)->get();
+            $data['antrian'] = $base()->with('pengirim.unit')
+                ->orderByRaw("CASE WHEN sifat_surat = 'Urgent' THEN 0 ELSE 1 END")
+                ->orderByRaw('COALESCE(tanggal_diterima, created_at) DESC')
+                ->orderByDesc('id_surat')->limit(6)->get();
             $data['antrianJudul'] = 'Surat Terbaru Saya';
         }
 

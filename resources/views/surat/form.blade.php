@@ -1,11 +1,13 @@
 @php
     $isEdit = $surat->exists;
+    $isRevision = $isEdit && $surat->status_terkini === \App\Models\Surat::PERLU_REVISI;
     $initialTpl = $surat->template;
+    $signatureUrl = auth()->user()->path_tanda_tangan ? route('profil.signature.show') : null;
 @endphp
 
 @extends('layouts.app', [
-    'title' => $isEdit ? 'Edit / Revisi Surat' : 'Buat & Kirim Surat Baru',
-    'subtitle' => 'Ketik langsung di web, gunakan template otomatis, atau unduh & edit surat di Microsoft Word (.docx)',
+    'title' => $isEdit ? ($isRevision ? 'Revisi Surat' : 'Edit Pengajuan Surat') : 'Buat & Kirim Surat Baru',
+    'subtitle' => 'Pilihan tambahan untuk menyusun surat di WKMail atau mengeditnya di Microsoft Word.',
 ])
 
 @section('content')
@@ -22,9 +24,38 @@
                 importingWord: false,
                 wordStatus: '',
                 wordError: '',
+                isiSurat: @js(old('isi_surat', $surat->isi_surat ?? '')),
+                signatureUrl: @js($signatureUrl),
                 kopUrl: '{{ $initialTpl?->path_kop ? route('template.kop', $initialTpl) : asset('kop-ukwk.jpeg') }}',
                 fileTplUrl: '{{ $initialTpl?->path_file_template ? route('template.unduh', $initialTpl) : asset('kop-ukwk.docx') }}',
                 fileTplNama: '{{ $initialTpl?->nama_file_template ?? 'Kop-Surat-UKWK.docx' }}',
+                get signaturePreview() {
+                    const lines = String(this.isiSurat || '').replace(/\r\n?/g, '\n').trim().split('\n');
+                    const marker = /^(Scientia\s+ad\s+Laborem|Hormat\s+kami)\s*,?$/i;
+                    const closingIndex = lines.findIndex(line => marker.test(line.trim()));
+                    if (closingIndex < 0) {
+                        return { body: lines.join('\n').trim(), closing: [], signer: [] };
+                    }
+
+                    const closing = [];
+                    let index = closingIndex;
+                    while (index < lines.length) {
+                        const line = lines[index].trim();
+                        if (!line && closing.length) {
+                            index++;
+                            continue;
+                        }
+                        if (!marker.test(line)) break;
+                        closing.push(line);
+                        index++;
+                    }
+
+                    return {
+                        body: lines.slice(0, closingIndex).join('\n').trim(),
+                        closing,
+                        signer: lines.slice(index).map(line => line.trim()).filter(Boolean),
+                    };
+                },
                 pilihTemplate(e) {
                     const id = e.target.value;
                     if (!id) {
@@ -40,12 +71,24 @@
                     .then(r => r.json())
                     .then(data => {
                         this.$refs.perihal.value = data.perihal;
+                        this.isiSurat = data.isi;
                         this.$refs.isi.value = data.isi;
+                        this.sinkronkanNomor();
                         this.kopUrl = data.kop_url || '{{ asset('kop-ukwk.jpeg') }}';
                         this.fileTplUrl = data.file_template_url || '{{ asset('kop-ukwk.docx') }}';
                         this.fileTplNama = data.nama_file_template || 'Kop-Surat-UKWK.docx';
                     })
                     .finally(() => { this.loadingTpl = false; });
+                },
+                sinkronkanNomor() {
+                    const nomor = this.$refs.nomor ? this.$refs.nomor.value.trim() : '';
+                    if (!nomor || !this.$refs.isi) return;
+                    const lines = String(this.isiSurat || '').replace(/\r\n?/g, '\n').split('\n');
+                    const index = lines.findIndex(line => /^\s*Nomor\s*:/i.test(line));
+                    if (index < 0) return;
+                    lines[index] = lines[index].replace(/^(\s*Nomor\s*:\s*).*$/i, (_, prefix) => prefix + nomor);
+                    this.isiSurat = lines.join('\n');
+                    this.$refs.isi.value = this.isiSurat;
                 },
                 unduhDrafWord() {
                     const form = document.createElement('form');
@@ -94,14 +137,16 @@
                         if (data.perihal && this.$refs.perihal) {
                             this.$refs.perihal.value = data.perihal;
                         }
-                        if (data.nomor_surat && this.$refs.nomor && !this.$refs.nomor.value) {
-                            this.$refs.nomor.value = data.nomor_surat;
-                        }
                         if (data.sifat_surat && this.$refs.sifat) {
                             this.$refs.sifat.value = data.sifat_surat;
                         }
+                        if (data.nomor_surat && this.$refs.nomor) {
+                            this.$refs.nomor.value = data.nomor_surat;
+                        }
                         if (typeof data.isi_surat === 'string' && this.$refs.isi) {
+                            this.isiSurat = data.isi_surat;
                             this.$refs.isi.value = data.isi_surat;
+                            this.sinkronkanNomor();
                         }
                         this.wordStatus = `Isi surat berhasil disinkronkan dari berkas Word '${data.nama_file}' dan akan dilampirkan otomatis saat disimpan.`;
                     })
@@ -115,16 +160,19 @@
              }">
             <div class="card-header">
                 <div class="flex flex-wrap items-center gap-2">
-                    <h2 class="card-title">{{ $isEdit ? 'Formulir Edit / Revisi Surat (' . $surat->nomor_surat . ')' : 'Formulir Pengajuan Surat Masuk' }}</h2>
+                    <h2 class="card-title">{{ $isEdit ? ($isRevision ? 'Editor / Revisi Surat (' . $surat->nomor_surat . ')' : 'Editor / Edit Pengajuan (' . $surat->nomor_surat . ')') : 'Editor Surat (Opsional)' }}</h2>
                     <button type="button" @click="unduhDrafWord()" class="btn-secondary btn-sm text-brand-700 border-brand-200 bg-brand-50/60 hover:bg-brand-100/70">
                         ↓ Edit Surat Ini di Microsoft Word (.docx)
                     </button>
+                    @unless($isEdit)
+                        <a href="{{ route('surat.create') }}" class="btn-secondary btn-sm">Kembali ke formulir tautan Drive</a>
+                    @endunless
                 </div>
                 <a href="{{ $isEdit ? route('surat.show', $surat) : route('surat.index') }}" class="btn-secondary btn-sm">Kembali</a>
             </div>
 
             <form method="POST"
-                  action="{{ $isEdit ? route('surat.update', $surat) : route('surat.store') }}"
+                  action="{{ $isEdit ? route('surat.update', $surat) : route('surat.editor.store') }}"
                   enctype="multipart/form-data"
                   class="card-body space-y-3">
                 @csrf
@@ -133,7 +181,7 @@
                 @endif
 
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
-                    <div class="sm:col-span-2 lg:col-span-5">
+                    <div class="sm:col-span-2 lg:col-span-4">
                         <label class="form-label">Template & Kop Surat Otomatis</label>
                         <select name="id_template" @change="pilihTemplate($event)" class="form-input">
                             <option value="">— Pilih Template Isi Otomatis —</option>
@@ -145,10 +193,11 @@
                         </select>
                     </div>
 
-                    <div class="lg:col-span-3">
-                        <label class="form-label">Nomor Surat</label>
-                        <input x-ref="nomor" type="text" name="nomor_surat" value="{{ old('nomor_surat', $surat->nomor_surat) }}"
-                               placeholder="Otomatis jika kosong" class="form-input">
+                    <div class="sm:col-span-2 lg:col-span-4">
+                        <label for="nomor_surat" class="form-label">Nomor Surat <span class="text-rose-600">*</span></label>
+                        <input x-ref="nomor" id="nomor_surat" name="nomor_surat"
+                               value="{{ old('nomor_surat', $surat->nomor_surat) }}" required maxlength="100"
+                               @input="sinkronkanNomor()" class="form-input" placeholder="Nomor yang tercantum pada surat">
                     </div>
 
                     <div class="lg:col-span-2">
@@ -174,7 +223,6 @@
                                value="{{ old('perihal', $surat->perihal) }}" required
                                placeholder="Contoh: Permohonan Izin Pelaksanaan Seminar Nasional" class="form-input">
                     </div>
-
                     <div class="lg:col-span-4">
                         <label class="form-label">Pengirim & Unit Asal</label>
                         <input type="text" disabled
@@ -182,6 +230,10 @@
                                class="form-input bg-slate-100 text-slate-600">
                     </div>
                 </div>
+
+                <p class="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
+                    Masukkan nomor yang sudah tercantum pada surat. Nomor agenda akan diterbitkan Admin Rektorat saat surat diklasifikasi.
+                </p>
 
                 <!-- Panel Integrasi Microsoft Word (.docx) -->
                 <div class="rounded-xl border border-brand-200 bg-brand-50/40 p-3">
@@ -230,9 +282,39 @@
                             <img :src="kopUrl" alt="Kop Surat UKWK" class="mx-auto max-h-20 object-contain">
                         </div>
                     </template>
-                    <textarea x-ref="isi" name="isi_surat" rows="7"
+                    <textarea x-ref="isi" x-model="isiSurat" name="isi_surat" rows="7"
                               placeholder="Tuliskan isi surat di sini, pilih template di atas, atau impor dari berkas Microsoft Word (.docx)..."
                               class="form-input font-mono text-xs leading-relaxed">{{ old('isi_surat', $surat->isi_surat) }}</textarea>
+                    <div class="mt-2 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
+                        <div class="mb-2 flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                            <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Pratinjau Format Surat</h3>
+                            <span class="text-[10px] text-slate-400">Isi rata kiri-kanan • tanda tangan rata kanan</span>
+                        </div>
+                        <div class="font-serif text-xs leading-relaxed text-slate-800">
+                            <div class="whitespace-pre-wrap text-justify break-words" x-text="signaturePreview.body || 'Isi surat akan tampil di sini.'"></div>
+                            <div x-show="signaturePreview.closing.length || signaturePreview.signer.length || signatureUrl"
+                                 class="mt-4 ml-auto max-w-[16rem] whitespace-pre-line text-right">
+                                <template x-for="(line, index) in signaturePreview.closing" :key="'closing-' + index">
+                                    <p x-text="line"></p>
+                                </template>
+                                @if($signatureUrl)
+                                    <img src="{{ $signatureUrl }}" alt="Tanda tangan profil"
+                                         class="ml-auto my-1 block max-h-14 max-w-36 object-contain">
+                                @endif
+                                <div x-show="!signatureUrl && signaturePreview.signer.length" class="h-8"></div>
+                                <template x-for="(line, index) in signaturePreview.signer" :key="'signer-' + index">
+                                    <p x-text="line"></p>
+                                </template>
+                            </div>
+                        </div>
+                        <p class="mt-2 text-[10px] text-slate-400">
+                            @if($signatureUrl)
+                                Tanda tangan diambil dari profil dan disimpan sebagai salinan saat surat dikirim.
+                            @else
+                                Unggah tanda tangan di Profil & Keamanan untuk menampilkannya pada dokumen.
+                            @endif
+                        </p>
+                    </div>
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-2.5">
@@ -245,7 +327,7 @@
                     <div class="flex items-center gap-2 pt-3">
                         <a href="{{ $isEdit ? route('surat.show', $surat) : route('surat.index') }}" class="btn-secondary">Batal</a>
                         <button type="submit" class="btn-primary">
-                            {{ $isEdit ? 'Simpan Perubahan Surat' : 'Kirim Surat ke Rektorat' }}
+                            {{ $isEdit ? ($isRevision ? 'Simpan & Kirim Ulang' : 'Simpan Perubahan') : 'Kirim Surat ke Rektorat' }}
                         </button>
                     </div>
                 </div>

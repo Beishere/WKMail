@@ -58,7 +58,7 @@
                             <a href="{{ route('surat.show', $d->id_surat) }}" class="mt-0.5 block font-semibold text-slate-800 hover:text-brand-600">
                                 {{ $d->surat->perihal }}
                             </a>
-                            <p class="text-[11px] text-slate-400">Pengirim: {{ $d->surat->pengirim?->nama }}</p>
+                            <p class="text-[11px] text-slate-400">Pengirim: {{ $d->surat->nama_pengirim_tampilan }}</p>
                         </td>
                         <td class="text-xs">
                             <p class="font-medium text-slate-800">{{ $d->pemberi?->nama }}</p>

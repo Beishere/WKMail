@@ -1,11 +1,10 @@
 @php
     /** @var \App\Models\Pengguna $authUser */
     $authUser = auth()->user();
-    $allIds = $surat->pluck('id_surat')->values();
 @endphp
 
 @extends('layouts.app', [
-    'title' => $authUser->isPengirim() ? 'Surat Saya' : 'Daftar & Arsip Surat',
+    'title' => $authUser->isPengirimInternal() ? 'Surat Saya' : 'Daftar & Arsip Surat',
     'subtitle' => 'Pencarian, filter klasifikasi, dan pengelolaan surat',
 ])
 
@@ -64,7 +63,9 @@
                     @if(request()->anyFilled(['q', 'status', 'sifat', 'kode_sumber', 'kode_bidang', 'dari', 'sampai']))
                         <a href="{{ route('surat.index') }}" class="btn-secondary btn-sm">Reset</a>
                     @endif
-                    <a href="{{ route('surat.create') }}" class="btn-success btn-sm">+ Surat</a>
+                    @if($authUser->isPengirimInternal())
+                        <a href="{{ route('surat.create') }}" class="btn-success btn-sm">+ Surat</a>
+                    @endif
                 </div>
             </div>
 
@@ -77,43 +78,11 @@
         </form>
     </div>
 
-    <!-- Responsive Table with Single & Bulk Delete -->
-    <div class="card"
-         x-data="{
-            selected: [],
-            allIds: @js($allIds),
-            toggleAll(e) {
-                this.selected = e.target.checked ? [...this.allIds] : [];
-            }
-         }">
-
-        <div x-show="selected.length > 0" x-cloak
-             class="flex flex-wrap items-center justify-between gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs">
-            <span class="font-semibold text-rose-900">
-                <span x-text="selected.length"></span> surat dipilih
-            </span>
-            <form method="POST" action="{{ route('surat.destroy-bulk') }}"
-                  onsubmit="return confirm('Hapus seluruh surat yang dipilih beserta lampiran dan riwayatnya?')">
-                @csrf
-                <template x-for="id in selected" :key="id">
-                    <input type="hidden" name="ids[]" :value="id">
-                </template>
-                <button type="submit" class="btn-danger btn-sm">
-                    Hapus Terpilih (<span x-text="selected.length"></span>)
-                </button>
-            </form>
-        </div>
-
+    <div class="card">
         <div class="table-wrap">
             <table class="table">
                 <thead>
                 <tr>
-                    <th class="w-8">
-                        <input type="checkbox"
-                               @change="toggleAll($event)"
-                               :checked="allIds.length > 0 && selected.length === allIds.length"
-                               class="rounded border-slate-300 text-brand-600 focus:ring-brand-500">
-                    </th>
                     <th>Nomor & Tanggal</th>
                     <th>Perihal</th>
                     <th>Pengirim</th>
@@ -125,17 +94,23 @@
                 <tbody class="divide-y divide-slate-100">
                 @forelse($surat as $s)
                     @php
-                        $bisaKelola = $authUser->isAdmin() || $authUser->isRektor() || $s->id_pengirim === $authUser->id_pengguna;
+                        $bisaRevisi = $authUser->isPengirimInternal()
+                            && $s->id_pengirim === $authUser->id_pengguna
+                            && in_array($s->status_terkini, [\App\Models\Surat::TERKIRIM, \App\Models\Surat::PERLU_REVISI], true);
+                        $bisaHapus = $authUser->isPengirimInternal()
+                            && $s->id_pengirim === $authUser->id_pengguna
+                            && $s->status_terkini === \App\Models\Surat::TERKIRIM
+                            && (int) $s->jumlah_permintaan_revisi === 0;
+                        $labelEdit = $s->status_terkini === \App\Models\Surat::PERLU_REVISI
+                            ? 'Revisi'
+                            : 'Edit';
                     @endphp
                     <tr>
-                        <td>
-                            @if($bisaKelola)
-                                <input type="checkbox" :value="{{ $s->id_surat }}" x-model="selected"
-                                       class="rounded border-slate-300 text-brand-600 focus:ring-brand-500">
-                            @endif
-                        </td>
                         <td class="whitespace-nowrap">
-                            <p class="font-mono text-xs font-semibold text-slate-800">{{ $s->nomor_surat }}</p>
+                            <p class="font-mono text-xs font-semibold text-slate-800">{{ $s->nomor_surat ?: 'Nomor surat belum dicatat' }}</p>
+                            @if($s->nomor_agenda)
+                                <p class="font-mono text-[11px] text-brand-700">Agenda {{ $s->nomor_agenda }}/{{ $s->tahun_agenda }}</p>
+                            @endif
                             <p class="text-[11px] text-slate-400">{{ $s->tanggal_surat?->format('d M Y') }}</p>
                         </td>
                         <td class="min-w-[200px] max-w-md">
@@ -147,8 +122,8 @@
                             </div>
                         </td>
                         <td class="min-w-[160px]">
-                            <p class="font-medium text-slate-800 leading-snug">{{ $s->pengirim?->nama }}</p>
-                            <p class="text-[11px] text-slate-400 leading-snug">{{ $s->pengirim?->unit?->nama_unit }}</p>
+                            <p class="font-medium text-slate-800 leading-snug">{{ $s->nama_pengirim_tampilan }}</p>
+                            <p class="text-[11px] text-slate-400 leading-snug">{{ $s->unit_pengirim_tampilan ?? '—' }}</p>
                         </td>
                         <td class="whitespace-nowrap">
                             @if($s->kode_klasifikasi)
@@ -163,10 +138,12 @@
                         <td class="text-right">
                             <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
                                 <a href="{{ route('surat.show', $s) }}" class="btn-secondary btn-sm">Detail</a>
-                                @if($bisaKelola)
-                                    <a href="{{ route('surat.edit', $s) }}" class="btn-secondary btn-sm">Edit</a>
-                                    <form method="POST" action="{{ route('surat.destroy', $s) }}" class="inline"
-                                          onsubmit="return confirm('Hapus surat {{ $s->nomor_surat }}?')">
+                                @if($bisaRevisi)
+                                    <a href="{{ route('surat.edit', $s) }}" class="btn-secondary btn-sm">{{ $labelEdit }}</a>
+                                @endif
+                                @if($bisaHapus)
+                                    <form method="POST" action="{{ route('surat.destroy', $s) }}"
+                                          onsubmit="return confirm('Hapus permanen pengajuan awal ini beserta riwayat dan notifikasi WKMail? Dokumen di Google Drive tidak akan dihapus.')">
                                         @csrf
                                         @method('DELETE')
                                         <button type="submit" class="btn-danger btn-sm">Hapus</button>
@@ -177,7 +154,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="7" class="py-8 text-center text-xs text-slate-400">Tidak ditemukan data surat yang sesuai kriteria.</td>
+                        <td colspan="6" class="py-8 text-center text-xs text-slate-400">Tidak ditemukan data surat yang sesuai kriteria.</td>
                     </tr>
                 @endforelse
                 </tbody>

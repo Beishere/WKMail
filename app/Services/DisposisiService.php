@@ -13,7 +13,10 @@ use App\Models\Unit;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 /**
  * Mesin alur kerja disposisi surat.
@@ -32,24 +35,111 @@ class DisposisiService
     {
         return DB::transaction(function () use ($pengirim, $data, $files) {
             $surat = Surat::create([
-                'nomor_surat' => ($data['nomor_surat'] ?? null) ?: $this->generateNomor(),
+                'nomor_surat' => $data['nomor_surat'] ?? null,
                 'perihal' => $data['perihal'],
-                'isi_surat' => $data['isi_surat'] ?? null,
+                'nama_kegiatan' => $data['nama_kegiatan'] ?? $data['perihal'],
+                'isi_surat' => $this->sinkronkanNomorDalamIsi(
+                    $data['isi_surat'] ?? null,
+                    $data['nomor_surat'] ?? null
+                ),
+                'tautan_dokumen' => $data['tautan_dokumen'] ?? null,
                 'tanggal_surat' => $data['tanggal_surat'] ?? now()->toDateString(),
                 'sifat_surat' => $data['sifat_surat'] ?? 'Biasa',
                 'id_template' => $data['id_template'] ?? null,
                 'id_pengirim' => $pengirim->id_pengguna,
+                'tanggal_diterima' => now(),
                 'status_terkini' => Surat::TERKIRIM,
             ]);
 
             $this->simpanLampiran($surat, $files);
-            $this->catat($surat, $pengirim, Surat::TERKIRIM, 'Surat dikirim oleh ' . $pengirim->nama);
+            $this->catat($surat, $pengirim, Surat::TERKIRIM, 'Surat dikirim oleh '.$pengirim->nama);
 
             $this->notify(
                 $this->penggunaRole(Role::ADMIN),
                 $surat,
-                ($surat->is_urgent ? '[URGENT] ' : '') . "Surat baru \"{$surat->perihal}\" dari {$pengirim->nama} menunggu validasi.",
+                ($surat->is_urgent ? '[URGENT] ' : '')."Surat baru \"{$surat->perihal}\" dari {$pengirim->nama} menunggu validasi.",
                 'surat_baru'
+            );
+
+            if (! $surat->tautan_dokumen) {
+                $this->simpanSnapshotTandaTangan($surat, $pengirim);
+            }
+
+            return $surat;
+        });
+    }
+
+    /** @param UploadedFile[] $files */
+    public function registrasiSuratEksternal(Pengguna $admin, array $data, array $files): Surat
+    {
+        return DB::transaction(function () use ($admin, $data, $files) {
+            $surat = Surat::create([
+                'nomor_surat' => $data['nomor_surat'],
+                'perihal' => $data['perihal'],
+                'isi_surat' => $this->sinkronkanNomorDalamIsi(
+                    $data['isi_surat'] ?? null,
+                    $data['nomor_surat'] ?? null
+                ),
+                'isi_surat_eksternal' => $data['isi_surat_eksternal'],
+                'tanggal_surat' => $data['tanggal_surat'],
+                'tanggal_diterima' => now(),
+                'sifat_surat' => $data['sifat_surat'],
+                'kode_sumber' => $data['kode_sumber'],
+                'id_pengirim' => null,
+                'nama_pengirim_eksternal' => $data['nama_pengirim_eksternal'],
+                'instansi_pengirim_eksternal' => $data['instansi_pengirim_eksternal'],
+                'status_terkini' => Surat::TERKIRIM,
+            ]);
+
+            $this->simpanLampiran($surat, $files);
+            $this->catat(
+                $surat,
+                $admin,
+                Surat::TERKIRIM,
+                "Surat eksternal dari {$surat->instansi_pengirim_eksternal} ({$surat->nama_pengirim_eksternal}) diregistrasikan Admin Rektorat."
+            );
+
+            return $surat;
+        });
+    }
+
+    /** @param UploadedFile[] $files */
+    public function perbaruiSuratEksternal(Surat $surat, Pengguna $admin, array $data, array $files = []): Surat
+    {
+        return DB::transaction(function () use ($surat, $admin, $data, $files) {
+            if ($files !== []) {
+                $surat->lampiran()->update(['diganti_pada' => now()]);
+            }
+
+            $surat->update([
+                'nomor_surat' => $data['nomor_surat'],
+                'perihal' => $data['perihal'],
+                'isi_surat' => $data['isi_surat'] ?? null,
+                'isi_surat_eksternal' => $data['isi_surat_eksternal'],
+                'tanggal_surat' => $data['tanggal_surat'],
+                'sifat_surat' => $data['sifat_surat'],
+                'kode_sumber' => $data['kode_sumber'],
+                'nama_pengirim_eksternal' => $data['nama_pengirim_eksternal'],
+                'instansi_pengirim_eksternal' => $data['instansi_pengirim_eksternal'],
+                'catatan_admin' => null,
+                'status_terkini' => Surat::TERKIRIM,
+            ]);
+
+            $this->simpanLampiran($surat, $files);
+            $this->catat(
+                $surat,
+                $admin,
+                Surat::TERKIRIM,
+                'Surat eksternal diperbaiki dan dikirim ulang oleh Admin Rektorat.'
+            );
+
+            $admins = $this->penggunaRole(Role::ADMIN)
+                ->reject(fn (Pengguna $user) => $user->id_pengguna === $admin->id_pengguna);
+            $this->notify(
+                $admins,
+                $surat,
+                "Surat eksternal \"{$surat->perihal}\" telah diperbaiki dan menunggu verifikasi ulang.",
+                'surat_revisi'
             );
 
             return $surat;
@@ -60,26 +150,87 @@ class DisposisiService
     public function kirimUlang(Surat $surat, Pengguna $pengirim, array $data, array $files = []): Surat
     {
         return DB::transaction(function () use ($surat, $pengirim, $data, $files) {
+            $suratTerkunci = Surat::query()->lockForUpdate()->findOrFail($surat->getKey());
+            abort_unless(
+                $pengirim->isPengirimInternal() && $suratTerkunci->id_pengirim === $pengirim->id_pengguna,
+                403,
+                'Hanya pengirim internal yang dapat memperbarui surat miliknya.'
+            );
+            if (! in_array($suratTerkunci->status_terkini, [Surat::TERKIRIM, Surat::PERLU_REVISI], true)) {
+                throw ValidationException::withMessages([
+                    'surat' => 'Surat hanya dapat diubah sebelum Admin Rektorat memvalidasi.',
+                ]);
+            }
+
+            $statusSebelumEdit = $suratTerkunci->status_terkini;
+            $surat->setRawAttributes($suratTerkunci->getAttributes(), true);
             $surat->update([
+                'nomor_surat' => $data['nomor_surat'] ?? $surat->nomor_surat,
                 'perihal' => $data['perihal'],
-                'isi_surat' => $data['isi_surat'] ?? null,
+                'nama_kegiatan' => $data['nama_kegiatan'] ?? $data['perihal'],
+                'isi_surat' => $this->sinkronkanNomorDalamIsi(
+                    $data['isi_surat'] ?? null,
+                    $data['nomor_surat'] ?? $surat->nomor_surat
+                ),
+                'tautan_dokumen' => $data['tautan_dokumen'] ?? null,
                 'tanggal_surat' => $data['tanggal_surat'] ?? $surat->tanggal_surat,
                 'sifat_surat' => $data['sifat_surat'] ?? $surat->sifat_surat,
                 'status_terkini' => Surat::TERKIRIM,
+                'catatan_admin' => null,
             ]);
 
             $this->simpanLampiran($surat, $files);
-            $this->catat($surat, $pengirim, Surat::TERKIRIM, 'Surat direvisi dan dikirim ulang oleh pengirim');
+            $keterangan = $statusSebelumEdit === Surat::PERLU_REVISI
+                ? 'Surat direvisi dan dikirim ulang oleh pengirim.'
+                : 'Pengajuan diperbarui oleh pengirim sebelum validasi Admin Rektorat.';
+            $this->catat($surat, $pengirim, Surat::TERKIRIM, $keterangan);
 
             $this->notify(
                 $this->penggunaRole(Role::ADMIN),
                 $surat,
-                "Surat \"{$surat->perihal}\" telah direvisi oleh {$pengirim->nama} dan menunggu validasi ulang.",
+                $statusSebelumEdit === Surat::PERLU_REVISI
+                    ? "Surat \"{$surat->perihal}\" telah direvisi oleh {$pengirim->nama} dan menunggu validasi ulang."
+                    : "Pengajuan surat \"{$surat->perihal}\" diperbarui oleh {$pengirim->nama} sebelum validasi.",
                 'surat_revisi'
             );
 
+            if (! $surat->tautan_dokumen) {
+                $this->simpanSnapshotTandaTangan($surat, $pengirim);
+            }
+
             return $surat;
         });
+    }
+
+    public function hapusPengajuan(Surat $surat, Pengguna $pengirim): void
+    {
+        $paths = DB::transaction(function () use ($surat, $pengirim): array {
+            $surat = Surat::query()->lockForUpdate()->findOrFail($surat->getKey());
+            abort_unless(
+                $pengirim->isPengirimInternal() && $surat->id_pengirim === $pengirim->id_pengguna,
+                403,
+                'Hanya pengirim internal yang dapat menghapus surat miliknya.'
+            );
+
+            if ($surat->status_terkini !== Surat::TERKIRIM
+                || $surat->riwayat()->where('status', Surat::PERLU_REVISI)->exists()) {
+                throw ValidationException::withMessages([
+                    'surat' => 'Surat hanya dapat dihapus selama pengajuan awal dan sebelum diperiksa Admin Rektorat.',
+                ]);
+            }
+
+            $paths = $surat->semuaLampiran()->pluck('path_file')->all();
+            if ($surat->path_tanda_tangan) {
+                $paths[] = $surat->path_tanda_tangan;
+            }
+            $surat->delete();
+
+            return array_values(array_unique($paths));
+        });
+
+        if ($paths !== [] && ! Storage::disk('local')->delete($paths)) {
+            throw new RuntimeException('Pengajuan telah dihapus, tetapi berkas terkait gagal dibersihkan dari penyimpanan.');
+        }
     }
 
     // ================================================================ ADMIN REKTORAT
@@ -87,44 +238,114 @@ class DisposisiService
     public function validasi(Surat $surat, Pengguna $admin, array $data): void
     {
         DB::transaction(function () use ($surat, $admin, $data) {
-            $surat->update([
+            $suratTerkunci = Surat::query()->lockForUpdate()->findOrFail($surat->getKey());
+            if ($suratTerkunci->status_terkini !== Surat::TERKIRIM) {
+                throw ValidationException::withMessages([
+                    'surat' => 'Surat ini tidak lagi menunggu validasi Admin Rektorat.',
+                ]);
+            }
+            $surat->setRawAttributes($suratTerkunci->getAttributes(), true);
+
+            $nomorAgenda = $surat->nomor_agenda;
+            $tahunAgenda = $surat->tahun_agenda;
+            if ($nomorAgenda === null) {
+                [$nomorAgenda, $tahunAgenda] = $this->terbitkanNomorAgenda($data['kode_sumber']);
+            }
+            $perubahan = [
                 'kode_sumber' => $data['kode_sumber'],
                 'kode_bidang' => $data['kode_bidang'],
-                'id_unit_saran' => $data['id_unit_saran'] ?? null,
+                'nomor_agenda' => $nomorAgenda,
+                'tahun_agenda' => $tahunAgenda,
+                'id_unit_saran' => null,
                 'catatan_admin' => $data['catatan_admin'] ?? null,
-                'tanggal_diterima' => now(),
+                'tanggal_diterima' => $surat->tanggal_diterima ?? now(),
                 'status_terkini' => Surat::DIVALIDASI,
-            ]);
-
-            $surat->load('kategoriSumber', 'bidang', 'unitSaran');
-            $ket = "Divalidasi & diklasifikasi: kode {$surat->kode_klasifikasi} "
-                . "({$surat->kategoriSumber?->nama_kategori} / {$surat->bidang?->nama_bidang})";
-            if ($surat->unitSaran) {
-                $ket .= ". Saran tujuan: {$surat->unitSaran->nama_unit}";
+            ];
+            if (! $surat->nomor_surat && ! empty($data['nomor_surat'])) {
+                $perubahan['nomor_surat'] = $data['nomor_surat'];
             }
+            $surat->update($perubahan);
+
+            $surat->load('kategoriSumber', 'bidang');
+            $ket = "Divalidasi & diklasifikasi: kode {$surat->kode_klasifikasi} "
+                ."({$surat->kategoriSumber?->nama_kategori} / {$surat->bidang?->nama_bidang}); "
+                ."nomor agenda {$surat->nomor_agenda}/{$surat->tahun_agenda} diterbitkan.";
             $this->catat($surat, $admin, Surat::DIVALIDASI, $ket);
 
             $this->notify(
                 $this->penggunaRole(Role::REKTOR),
                 $surat,
-                ($surat->is_urgent ? '[URGENT] ' : '') . "Surat \"{$surat->perihal}\" telah divalidasi dan menunggu disposisi Anda.",
+                ($surat->is_urgent ? '[URGENT] ' : '')."Surat \"{$surat->perihal}\" (Agenda {$surat->nomor_agenda}) telah divalidasi dan menunggu disposisi Anda.",
                 'surat_divalidasi'
             );
-            $this->notify($surat->pengirim, $surat, "Surat \"{$surat->perihal}\" telah divalidasi oleh Rektorat.", 'status');
+            $this->notify($surat->pengirim, $surat, "Surat \"{$surat->perihal}\" telah divalidasi oleh Rektorat. Nomor agenda: {$surat->nomor_agenda}.", 'status');
         });
+    }
+
+    /** @return array{string, int} */
+    protected function terbitkanNomorAgenda(string $kodeSumber): array
+    {
+        $tahun = (int) now()->year;
+        $now = now();
+
+        DB::table('nomor_agenda_sequences')->insertOrIgnore([
+            'kode_sumber' => $kodeSumber,
+            'tahun' => $tahun,
+            'next_number' => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $sequence = DB::table('nomor_agenda_sequences')
+            ->where('kode_sumber', $kodeSumber)
+            ->where('tahun', $tahun)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $sequence) {
+            throw new RuntimeException("Urutan nomor agenda untuk kode {$kodeSumber} tahun {$tahun} tidak tersedia.");
+        }
+
+        $urut = (int) $sequence->next_number;
+        DB::table('nomor_agenda_sequences')
+            ->where('id', $sequence->id)
+            ->update([
+                'next_number' => $urut + 1,
+                'updated_at' => $now,
+            ]);
+
+        return [
+            $kodeSumber.'-'.str_pad((string) $urut, 3, '0', STR_PAD_LEFT),
+            $tahun,
+        ];
     }
 
     public function tolak(Surat $surat, Pengguna $admin, string $catatan): void
     {
         DB::transaction(function () use ($surat, $admin, $catatan) {
+            $surat = Surat::query()->lockForUpdate()->findOrFail($surat->getKey());
+            if ($surat->status_terkini !== Surat::TERKIRIM) {
+                throw ValidationException::withMessages([
+                    'surat' => 'Surat ini tidak lagi menunggu pemeriksaan Admin Rektorat.',
+                ]);
+            }
+
             $surat->update(['status_terkini' => Surat::PERLU_REVISI, 'catatan_admin' => $catatan]);
-            $this->catat($surat, $admin, Surat::PERLU_REVISI, 'Dikembalikan untuk revisi: ' . $catatan);
-            $this->notify(
-                $surat->pengirim,
-                $surat,
-                "Surat \"{$surat->perihal}\" perlu direvisi. Catatan: {$catatan}",
-                'perlu_revisi'
-            );
+            $eksternal = (bool) $surat->nama_pengirim_eksternal;
+            $keterangan = $eksternal
+                ? 'Perlu diperbaiki oleh Admin Rektorat: '.$catatan
+                : 'Dikembalikan untuk revisi: '.$catatan;
+
+            $this->catat($surat, $admin, Surat::PERLU_REVISI, $keterangan);
+
+            if (! $eksternal) {
+                $this->notify(
+                    $surat->pengirim,
+                    $surat,
+                    "Surat \"{$surat->perihal}\" perlu direvisi. Catatan: {$catatan}",
+                    'perlu_revisi'
+                );
+            }
         });
     }
 
@@ -149,7 +370,7 @@ class DisposisiService
                 'status_terkini' => Surat::DIARSIPKAN,
             ]);
             $this->catat($surat, $rektor, Surat::DIARSIPKAN, 'Tidak memerlukan disposisi, diarsipkan sebagai informasi'
-                . ($catatan ? ". Catatan: {$catatan}" : ''));
+                .($catatan ? ". Catatan: {$catatan}" : ''));
             $this->notify($surat->pengirim, $surat, "Surat \"{$surat->perihal}\" telah diterima Rektor dan diarsipkan sebagai informasi.", 'selesai');
         });
     }
@@ -207,8 +428,10 @@ class DisposisiService
 
             $surat->update(['status_terkini' => Surat::DIDISPOSISI]);
             $this->catat($surat, $rektor, Surat::DIDISPOSISI,
-                'Rektor mendisposisikan ke ' . $units->pluck('nama_unit')->join(', ') . '. Instruksi: ' . $data['instruksi']);
-            $this->notify($surat->pengirim, $surat, "Surat \"{$surat->perihal}\" telah didisposisikan oleh Rektor.", 'status');
+                'Disetujui dan didisposisikan oleh Rektor ke '.$units->pluck('nama_unit')->join(', ')
+                .'. Instruksi: '.$data['instruksi']);
+            $this->notify($surat->pengirim, $surat,
+                "Surat \"{$surat->perihal}\" telah disetujui dan didisposisikan oleh Rektor.", 'status');
         });
     }
 
@@ -225,21 +448,24 @@ class DisposisiService
             "Disposisi dibaca oleh {$user->nama} ({$disposisi->unitTujuan->nama_unit})");
     }
 
-    /** Wakil Rektor -> Unit Teknis. */
-    public function teruskan(Disposisi $induk, Pengguna $wr, array $data): void
+    /** Admin Rektorat atau Wakil Rektor -> Unit Teknis. */
+    public function teruskan(Disposisi $induk, Pengguna $pemberi, array $data): void
     {
-        DB::transaction(function () use ($induk, $wr, $data) {
+        DB::transaction(function () use ($induk, $pemberi, $data) {
             $surat = $induk->surat;
             $units = Unit::whereIn('id_unit', $data['unit_tujuan'])->get();
 
             foreach ($units as $unit) {
-                $this->buatDisposisi($surat, $wr, $unit, $data, $induk);
+                $this->buatDisposisi($surat, $pemberi, $unit, $data, $induk);
             }
 
             $induk->update(['status' => Surat::DIDISPOSISI]);
-            $this->catat($surat, $wr, Surat::DIDISPOSISI,
-                "{$induk->unitTujuan->nama_unit} meneruskan disposisi ke " . $units->pluck('nama_unit')->join(', ')
-                . '. Instruksi: ' . $data['instruksi']);
+            $penerus = $pemberi->isAdmin()
+                ? "Admin Rektorat ({$pemberi->nama}) meneruskan disposisi dari {$induk->unitTujuan->nama_unit}"
+                : "{$induk->unitTujuan->nama_unit} meneruskan disposisi";
+            $this->catat($surat, $pemberi, Surat::DIDISPOSISI,
+                "{$penerus} ke ".$units->pluck('nama_unit')->join(', ')
+                .'. Instruksi: '.$data['instruksi']);
             $this->sinkronStatusSurat($surat);
         });
     }
@@ -251,7 +477,7 @@ class DisposisiService
             $surat = $disposisi->surat;
 
             $this->catat($surat, $user, $status,
-                "{$disposisi->unitTujuan->nama_unit}: status '{$status}'" . ($keterangan ? " — {$keterangan}" : ''));
+                "{$disposisi->unitTujuan->nama_unit}: status '{$status}'".($keterangan ? " — {$keterangan}" : ''));
 
             $this->sinkronStatusSurat($surat);
 
@@ -273,8 +499,8 @@ class DisposisiService
             $this->simpanLampiran($surat, $files, 'bukti', $disposisi);
 
             $this->catat($surat, $user, Surat::SELESAI,
-                "{$disposisi->unitTujuan->nama_unit} menyelesaikan tindak lanjut" . ($keterangan ? ": {$keterangan}" : '')
-                . (count($files) ? ' (' . count($files) . ' bukti diunggah)' : ''));
+                "{$disposisi->unitTujuan->nama_unit} menyelesaikan tindak lanjut".($keterangan ? ": {$keterangan}" : '')
+                .(count($files) ? ' ('.count($files).' bukti diunggah)' : ''));
 
             // Naikkan status ke disposisi induk bila seluruh turunannya selesai
             $induk = $disposisi->induk;
@@ -350,11 +576,46 @@ class DisposisiService
         $this->notify(
             $unit->pengguna()->where('status_aktif', true)->get(),
             $surat,
-            ($surat->is_urgent ? '[URGENT] ' : '') . "Disposisi baru dari {$pemberi->nama}: \"{$surat->perihal}\".",
+            ($surat->is_urgent ? '[URGENT] ' : '')."Disposisi baru dari {$pemberi->nama}: \"{$surat->perihal}\".",
             'disposisi_baru'
         );
 
         return $disposisi;
+    }
+
+    protected function simpanSnapshotTandaTangan(Surat $surat, Pengguna $pengirim): void
+    {
+        $disk = Storage::disk('local');
+        $pathProfil = $pengirim->path_tanda_tangan;
+        $pathLama = $surat->path_tanda_tangan;
+        $pathBaru = null;
+
+        if ($pathProfil) {
+            if (! $disk->exists($pathProfil)) {
+                throw ValidationException::withMessages([
+                    'tanda_tangan' => 'File tanda tangan profil tidak ditemukan. Unggah kembali tanda tangan Anda.',
+                ]);
+            }
+
+            $extension = strtolower(pathinfo($pathProfil, PATHINFO_EXTENSION));
+            if (! in_array($extension, ['png', 'jpg', 'jpeg'], true)) {
+                throw ValidationException::withMessages([
+                    'tanda_tangan' => 'File tanda tangan profil harus berupa PNG atau JPG.',
+                ]);
+            }
+
+            $extension = $extension === 'jpeg' ? 'jpg' : $extension;
+            $pathBaru = "surat/{$surat->id_surat}/tanda-tangan/".Str::uuid().".{$extension}";
+            if (! $disk->copy($pathProfil, $pathBaru)) {
+                throw new RuntimeException('Gagal menyimpan salinan tanda tangan untuk surat.');
+            }
+        }
+
+        $surat->update(['path_tanda_tangan' => $pathBaru]);
+
+        if ($pathLama && $pathLama !== $pathBaru) {
+            $disk->delete($pathLama);
+        }
     }
 
     /** @param UploadedFile[] $files */
@@ -415,15 +676,17 @@ class DisposisiService
             ->get();
     }
 
-    protected function generateNomor(): string
+    protected function sinkronkanNomorDalamIsi(?string $isi, ?string $nomor): ?string
     {
-        $prefix = 'SRT/' . now()->format('Y/m') . '/';
-        $urut = Surat::where('nomor_surat', 'like', $prefix . '%')->count() + 1;
+        if ($isi === null || trim((string) $nomor) === '') {
+            return $isi;
+        }
 
-        do {
-            $nomor = $prefix . str_pad((string) $urut++, 4, '0', STR_PAD_LEFT);
-        } while (Surat::where('nomor_surat', $nomor)->exists());
-
-        return $nomor;
+        return preg_replace_callback(
+            '/^(\h*Nomor\h*:\h*).*$/imu',
+            fn (array $matches): string => $matches[1].$nomor,
+            $isi,
+            1
+        ) ?? $isi;
     }
 }

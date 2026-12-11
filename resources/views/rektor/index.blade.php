@@ -34,7 +34,7 @@
                 <tr>
                     <th>Nomor & Perihal</th>
                     <th>Pengirim</th>
-                    <th>Klasifikasi & Saran Tujuan</th>
+                    <th>Klasifikasi</th>
                     <th>Status</th>
                     <th></th>
                 </tr>
@@ -50,27 +50,18 @@
                             <a href="{{ route('surat.show', $s) }}" class="mt-0.5 block font-semibold text-slate-800 hover:text-brand-600">{{ $s->perihal }}</a>
                         </td>
                         <td class="text-xs">
-                            <p class="font-medium text-slate-800">{{ $s->pengirim?->nama }}</p>
-                            <p class="text-slate-400">{{ $s->pengirim?->unit?->nama_unit }}</p>
+                            <p class="font-medium text-slate-800">{{ $s->nama_pengirim_tampilan }}</p>
+                            <p class="text-slate-400">{{ $s->unit_pengirim_tampilan ?? '—' }}</p>
                         </td>
                         <td class="text-xs">
                             <span class="badge bg-slate-100 text-slate-700 ring-slate-400/20 font-mono">{{ $s->kode_klasifikasi }}</span>
                             <span class="ml-1 text-slate-600">{{ $s->bidang?->nama_bidang }}</span>
-                            @if($s->unitSaran)
-                                <p class="mt-0.5 text-[11px] font-medium text-brand-600">Saran: {{ $s->unitSaran->nama_unit }}</p>
-                            @endif
                         </td>
                         <td><x-status-badge :status="$s->status_terkini" /></td>
                         <td class="text-right space-x-1.5">
                             <a href="{{ route('surat.show', $s) }}" class="{{ $tab === 'menunggu' ? 'btn-primary' : 'btn-secondary' }} btn-sm">
                                 {{ $tab === 'menunggu' ? 'Baca & Disposisi' : 'Detail' }}
                             </a>
-                            <form method="POST" action="{{ route('surat.destroy', $s) }}" class="inline"
-                                  onsubmit="return confirm('Hapus surat {{ $s->nomor_surat }}?')">
-                                @csrf
-                                @method('DELETE')
-                                <button type="submit" class="btn-danger btn-sm">Hapus</button>
-                            </form>
                         </td>
                     </tr>
                 @empty

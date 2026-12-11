@@ -30,6 +30,7 @@
         <tr class="bg-slate-100">
             <th class="border border-slate-300 px-2 py-1.5 text-left">No</th>
             <th class="border border-slate-300 px-2 py-1.5 text-left">Nomor Surat</th>
+            <th class="border border-slate-300 px-2 py-1.5 text-left">Nomor Agenda</th>
             <th class="border border-slate-300 px-2 py-1.5 text-left">Tanggal</th>
             <th class="border border-slate-300 px-2 py-1.5 text-left">Perihal</th>
             <th class="border border-slate-300 px-2 py-1.5 text-left">Pengirim / Unit</th>
@@ -43,16 +44,17 @@
             <tr>
                 <td class="border border-slate-300 px-2 py-1.5">{{ $i + 1 }}</td>
                 <td class="border border-slate-300 px-2 py-1.5 font-mono">{{ $s->nomor_surat }}</td>
+                <td class="border border-slate-300 px-2 py-1.5 font-mono">{{ $s->nomor_agenda ? $s->nomor_agenda.'/'.$s->tahun_agenda : '—' }}</td>
                 <td class="border border-slate-300 px-2 py-1.5">{{ $s->tanggal_surat?->format('d/m/Y') }}</td>
                 <td class="border border-slate-300 px-2 py-1.5">{{ $s->perihal }}</td>
-                <td class="border border-slate-300 px-2 py-1.5">{{ $s->pengirim?->nama }} ({{ $s->pengirim?->unit?->nama_unit }})</td>
+                <td class="border border-slate-300 px-2 py-1.5">{{ $s->nama_pengirim_tampilan }} ({{ $s->unit_pengirim_tampilan ?? '—' }})</td>
                 <td class="border border-slate-300 px-2 py-1.5 text-center">{{ $s->sifat_surat }}</td>
                 <td class="border border-slate-300 px-2 py-1.5 text-center font-mono">{{ $s->kode_klasifikasi ?? '-' }}</td>
                 <td class="border border-slate-300 px-2 py-1.5">{{ $s->status_terkini }}</td>
             </tr>
         @empty
             <tr>
-                <td colspan="8" class="border border-slate-300 py-6 text-center text-slate-500">Tidak ada data surat.</td>
+                <td colspan="9" class="border border-slate-300 py-6 text-center text-slate-500">Tidak ada data surat.</td>
             </tr>
         @endforelse
         </tbody>

@@ -1,6 +1,6 @@
 @extends('layouts.app', [
     'title' => 'Kelola Unit & Struktur Organisasi',
-    'subtitle' => 'Rektorat, Wakil Rektor, Unit Teknis (BAA/BAU/HMJ), Fakultas, HMJ, Alumni, Yayasan, dan Pihak Eksternal',
+    'subtitle' => 'Rektorat, Wakil Rektor, Unit Teknis (BAA/BAU/HMJ), Fakultas, HMJ, Yayasan, dan Pihak Eksternal',
 ])
 
 @section('content')

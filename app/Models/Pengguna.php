@@ -16,10 +16,10 @@ class Pengguna extends Authenticatable
     protected $authPasswordName = 'password_hash';
 
     protected $fillable = [
-        'nip', 'nama', 'email', 'password_hash', 'id_role', 'id_unit', 'status_aktif',
+        'nip', 'nama', 'email', 'password_hash', 'id_role', 'id_unit', 'status_aktif', 'path_tanda_tangan',
     ];
 
-    protected $hidden = ['password_hash', 'remember_token'];
+    protected $hidden = ['password_hash', 'remember_token', 'path_tanda_tangan'];
 
     protected function casts(): array
     {
@@ -59,6 +59,12 @@ class Pengguna extends Authenticatable
     public function isWakilRektor(): bool { return $this->hasRole(Role::WAKIL_REKTOR); }
     public function isUnitTeknis(): bool { return $this->hasRole(Role::UNIT_TEKNIS); }
     public function isPengirim(): bool { return $this->hasRole(Role::PENGIRIM); }
+
+    public function isPengirimInternal(): bool
+    {
+        return $this->isPengirim()
+            && in_array($this->unit?->jenis_unit, ['fakultas', 'hmj', 'alumni'], true);
+    }
 
     public function getInisialAttribute(): string
     {
@@ -149,8 +155,8 @@ class Pengguna extends Authenticatable
         }
 
         return [
-            'level' => 'Tingkat V • Civitas Akademika & Mitra Pengirim',
-            'jabatan' => 'Fakultas / Prodi / HMJ / Alumni / Mitra',
+            'level' => 'Tingkat V • Civitas Akademika',
+            'jabatan' => 'Fakultas / Prodi / HMJ / Alumni',
             'sidebar_bg' => 'bg-gradient-to-b from-[#0c4a6e] via-[#075985] to-[#171a4a]',
             'topbar_border' => 'border-b-2 border-[#ed6623]',
             'banner_bg' => 'bg-gradient-to-r from-[#0c4a6e] via-[#2d338c] to-[#ed6623]',

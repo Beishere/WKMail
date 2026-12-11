@@ -95,9 +95,11 @@
                 <thead>
                 <tr>
                     <th>No</th>
-                    <th>Nomor & Tanggal</th>
+                    <th>Nomor Surat & Tanggal</th>
+                    <th>Nomor Agenda</th>
                     <th>Perihal</th>
                     <th>Pengirim</th>
+                    <th>Dokumen</th>
                     <th>Kode</th>
                     <th>Status</th>
                 </tr>
@@ -110,6 +112,7 @@
                             <p class="font-mono text-xs font-semibold text-slate-800">{{ $s->nomor_surat }}</p>
                             <p class="text-xs text-slate-400">{{ $s->tanggal_surat?->format('d/m/Y') }}</p>
                         </td>
+                        <td class="font-mono text-xs">{{ $s->nomor_agenda ? $s->nomor_agenda.'/'.$s->tahun_agenda : '—' }}</td>
                         <td class="whitespace-normal max-w-md">
                             <div class="flex items-center gap-2">
                                 <x-sifat-badge :sifat="$s->sifat_surat" />
@@ -117,15 +120,22 @@
                             </div>
                         </td>
                         <td class="text-xs">
-                            <p class="font-medium text-slate-800">{{ $s->pengirim?->nama }}</p>
-                            <p class="text-slate-400">{{ $s->pengirim?->unit?->nama_unit }}</p>
+                            <p class="font-medium text-slate-800">{{ $s->nama_pengirim_tampilan }}</p>
+                            <p class="text-slate-400">{{ $s->unit_pengirim_tampilan ?? '—' }}</p>
+                        </td>
+                        <td class="text-xs">
+                            @if($s->tautan_dokumen)
+                                <a href="{{ $s->tautan_dokumen }}" target="_blank" rel="noopener noreferrer" class="font-semibold text-brand-700 hover:underline">Buka Drive ↗</a>
+                            @else
+                                <span class="text-slate-400">—</span>
+                            @endif
                         </td>
                         <td class="font-mono text-xs">{{ $s->kode_klasifikasi ?? '—' }}</td>
                         <td><x-status-badge :status="$s->status_terkini" /></td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="py-10 text-center text-sm text-slate-400">Tidak ada surat pada periode ini.</td>
+                        <td colspan="8" class="py-10 text-center text-sm text-slate-400">Tidak ada surat pada periode ini.</td>
                     </tr>
                 @endforelse
                 </tbody>

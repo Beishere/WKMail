@@ -3,16 +3,22 @@
 namespace Tests\Feature;
 
 use App\Models\Disposisi;
+use App\Models\Lampiran;
 use App\Models\Pengguna;
 use App\Models\RiwayatStatus;
 use App\Models\Surat;
 use App\Models\TemplateSurat;
 use App\Models\Unit;
+use App\Services\DisposisiService;
+use App\Services\PdfTextExtractionService;
 use App\Services\WordSuratService;
 use Database\Seeders\MasterSeeder;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 class DisposisiAlurTest extends TestCase
@@ -25,25 +31,346 @@ class DisposisiAlurTest extends TestCase
         $this->seed(MasterSeeder::class);
     }
 
+    public function test_letter_stores_document_and_agenda_numbers_separately_by_source_and_year(): void
+    {
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $buatSurat = function (
+            string $nomorSurat,
+            string $tanggalSurat,
+            string $kodeSumber,
+            string $nomorAgenda,
+            int $tahunAgenda
+        ) use ($pengirim): Surat {
+            return Surat::create([
+                'nomor_surat' => $nomorSurat,
+                'nomor_agenda' => $nomorAgenda,
+                'tahun_agenda' => $tahunAgenda,
+                'tautan_dokumen' => 'https://drive.google.com/file/d/example/view',
+                'perihal' => 'Surat uji nomor agenda',
+                'tanggal_surat' => $tanggalSurat,
+                'sifat_surat' => 'Biasa',
+                'kode_sumber' => $kodeSumber,
+                'id_pengirim' => $pengirim->id_pengguna,
+                'status_terkini' => Surat::TERKIRIM,
+            ]);
+        };
+
+        $agendaA2026 = $buatSurat('001/TEST', '2026-03-01', 'A', 'A-001', 2026);
+        $agendaB2026 = $buatSurat('002/TEST', '2026-03-02', 'B', 'B-001', 2026);
+        $agendaA2027 = $buatSurat('001/TEST', '2027-01-01', 'A', 'A-001', 2027);
+
+        $this->assertSame('001/TEST', $agendaA2026->nomor_surat);
+        $this->assertSame(2026, $agendaA2026->tahun_nomor_surat);
+        $this->assertSame('A-001', $agendaA2026->nomor_agenda);
+        $this->assertSame(2026, $agendaA2026->tahun_agenda);
+        $this->assertSame('B-001', $agendaB2026->nomor_agenda);
+        $this->assertSame(2027, $agendaA2027->tahun_nomor_surat);
+        $this->assertSame('A-001', $agendaA2027->nomor_agenda);
+        $this->assertSame('https://drive.google.com/file/d/example/view', $agendaA2026->tautan_dokumen);
+
+        $this->expectException(QueryException::class);
+        $buatSurat('001/TEST', '2026-04-01', 'B', 'B-002', 2026);
+    }
+
+    public function test_agenda_sequences_are_partitioned_by_source_and_year(): void
+    {
+        DB::table('nomor_agenda_sequences')->insert([
+            'kode_sumber' => 'A',
+            'tahun' => 2026,
+            'next_number' => 2,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('nomor_agenda_sequences')->insert([
+            'kode_sumber' => 'B',
+            'tahun' => 2026,
+            'next_number' => 2,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('nomor_agenda_sequences')->insert([
+            'kode_sumber' => 'A',
+            'tahun' => 2027,
+            'next_number' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->assertDatabaseCount('nomor_agenda_sequences', 3);
+
+        $this->expectException(QueryException::class);
+        DB::table('nomor_agenda_sequences')->insert([
+            'kode_sumber' => 'A',
+            'tahun' => 2026,
+            'next_number' => 3,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    public function test_link_form_requires_a_unique_letter_number_and_a_google_drive_link(): void
+    {
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $payload = [
+            'perihal' => 'Undangan koordinasi fakultas',
+            'tanggal_surat' => '2026-12-11',
+            'sifat_surat' => 'Biasa',
+            'tautan_dokumen' => 'https://drive.google.com/file/d/example/view',
+        ];
+
+        $this->actingAs($pengirim)->get(route('surat.create'))
+            ->assertOk()
+            ->assertSee('Nomor Surat')
+            ->assertSee('Tautan Google Drive / Docs')
+            ->assertSee('editor (opsional)');
+
+        $this->actingAs($pengirim)->post(route('surat.store'), $payload)
+            ->assertSessionHasErrors('nomor_surat');
+        $this->actingAs($pengirim)->post(route('surat.store'), array_merge($payload, [
+            'nomor_surat' => '001/FT/2026',
+            'tautan_dokumen' => 'https://example.com/surat',
+        ]))->assertSessionHasErrors('tautan_dokumen');
+
+        $payload['nomor_surat'] = '001/FT/2026';
+        $this->actingAs($pengirim)->post(route('surat.store'), $payload)->assertRedirect();
+        $surat = Surat::where('nomor_surat', '001/FT/2026')->firstOrFail();
+        $this->assertSame(Surat::TERKIRIM, $surat->status_terkini);
+        $this->assertNull($surat->nomor_agenda);
+        $this->assertSame('https://drive.google.com/file/d/example/view', $surat->tautan_dokumen);
+        $this->actingAs($pengirim)->get(route('surat.show', $surat))
+            ->assertOk()
+            ->assertSee('Buka Dokumen')
+            ->assertSee('Buka surat di Drive untuk dicetak')
+            ->assertDontSee('onclick="window.print()"', false)
+            ->assertSee($surat->tautan_dokumen);
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $this->actingAs($admin)->get(route('verifikasi.index'))
+            ->assertOk()
+            ->assertSee('Buka Drive')
+            ->assertSee($surat->tautan_dokumen);
+
+        $this->actingAs($pengirim)->post(route('surat.store'), $payload)
+            ->assertSessionHasErrors('nomor_surat');
+        $payload['tanggal_surat'] = '2027-01-02';
+        $this->actingAs($pengirim)->post(route('surat.store'), $payload)->assertRedirect();
+        $this->assertDatabaseHas('surat', [
+            'nomor_surat' => '001/FT/2026',
+            'tahun_nomor_surat' => 2027,
+        ]);
+    }
+
+    public function test_admin_validation_issues_agenda_numbers_per_source_and_year_without_changing_letter_number(): void
+    {
+        Carbon::setTestNow('2026-12-31 10:00:00');
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $kodeBidang = (string) DB::table('kode_bidang')->value('kode_bidang');
+
+        $buatDanValidasi = function (string $nomor, string $kodeSumber) use ($pengirim, $admin, $kodeBidang): Surat {
+            $this->actingAs($pengirim)->post(route('surat.store'), [
+                'nomor_surat' => $nomor,
+                'perihal' => 'Surat agenda '.$nomor,
+                'tanggal_surat' => '2026-12-31',
+                'sifat_surat' => 'Biasa',
+                'tautan_dokumen' => 'https://docs.google.com/document/d/example/edit',
+            ])->assertRedirect();
+            $surat = Surat::where('nomor_surat', $nomor)->firstOrFail();
+
+            $this->actingAs($admin)->post(route('verifikasi.validasi', $surat), [
+                'kode_sumber' => $kodeSumber,
+                'kode_bidang' => $kodeBidang,
+            ])->assertRedirect(route('verifikasi.index'));
+
+            return $surat->fresh();
+        };
+
+        try {
+            $agendaA1 = $buatDanValidasi('101/TEST/2026', 'A');
+            $agendaA2 = $buatDanValidasi('102/TEST/2026', 'A');
+            $agendaB1 = $buatDanValidasi('103/TEST/2026', 'B');
+
+            $this->assertSame('101/TEST/2026', $agendaA1->nomor_surat);
+            $this->assertSame('A-001', $agendaA1->nomor_agenda);
+            $this->assertSame('A-002', $agendaA2->nomor_agenda);
+            $this->assertSame('B-001', $agendaB1->nomor_agenda);
+            $this->assertSame(2026, $agendaA1->tahun_agenda);
+            $this->actingAs($pengirim)->get(route('surat.show', $agendaA1))
+                ->assertOk()
+                ->assertSee('Agenda A-001/2026')
+                ->assertSee('Buka Dokumen');
+
+            Carbon::setTestNow('2027-01-01 09:00:00');
+            $agendaA2027 = $buatDanValidasi('104/TEST/2026', 'A');
+            $this->assertSame('A-001', $agendaA2027->nomor_agenda);
+            $this->assertSame(2027, $agendaA2027->tahun_agenda);
+            $this->assertSame('104/TEST/2026', $agendaA2027->nomor_surat);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_sender_can_edit_pending_letters_and_delete_only_the_initial_submission(): void
+    {
+        Storage::fake('local');
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $pengirimLain = Pengguna::where('email', 'feb@widyakarya.ac.id')->firstOrFail();
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $this->actingAs($pengirim)->post(route('surat.store'), [
+            'nomor_surat' => 'EDIT-001/'.now()->year,
+            'perihal' => 'Pengajuan awal untuk diperbaiki',
+            'tanggal_surat' => now()->toDateString(),
+            'sifat_surat' => 'Biasa',
+            'tautan_dokumen' => 'https://drive.google.com/file/d/edit-me/view',
+        ])->assertRedirect();
+        $surat = Surat::where('nomor_surat', 'EDIT-001/'.now()->year)->firstOrFail();
+
+        $this->actingAs($pengirim)->get(route('surat.edit', $surat))
+            ->assertOk()
+            ->assertSee('Edit Pengajuan Surat');
+        $this->actingAs($pengirim)->put(route('surat.update', $surat), [
+            'nomor_surat' => 'EDIT-002/'.now()->year,
+            'perihal' => 'Pengajuan awal sudah diperbaiki',
+            'tanggal_surat' => now()->toDateString(),
+            'sifat_surat' => 'Biasa',
+            'tautan_dokumen' => 'https://drive.google.com/file/d/corrected/view',
+        ])->assertRedirect(route('surat.show', $surat));
+
+        $surat->refresh();
+        $this->assertSame(Surat::TERKIRIM, $surat->status_terkini);
+        $this->assertSame('EDIT-002/'.now()->year, $surat->nomor_surat);
+        $this->assertSame('https://drive.google.com/file/d/corrected/view', $surat->tautan_dokumen);
+        $this->assertDatabaseHas('riwayat_status', [
+            'id_surat' => $surat->id_surat,
+            'status' => Surat::TERKIRIM,
+            'keterangan' => 'Pengajuan diperbarui oleh pengirim sebelum validasi Admin Rektorat.',
+        ]);
+        $this->assertDatabaseHas('notifikasi', [
+            'id_surat' => $surat->id_surat,
+            'id_pengguna' => $admin->id_pengguna,
+            'tipe_notifikasi' => 'surat_revisi',
+        ]);
+
+        $this->actingAs($pengirim)->get(route('surat.show', $surat))
+            ->assertOk()
+            ->assertSee('Edit Pengajuan')
+            ->assertSee('Hapus Pengajuan');
+        $this->actingAs($pengirim)->get(route('surat.index'))
+            ->assertOk()
+            ->assertSee('EDIT-002/'.now()->year)
+            ->assertSee('Hapus');
+
+        $attachmentPath = "surat/{$surat->id_surat}/lampiran/salah-kirim.pdf";
+        $signaturePath = "surat/{$surat->id_surat}/tanda-tangan/snapshot.png";
+        Storage::disk('local')->put($attachmentPath, 'attachment');
+        Storage::disk('local')->put($signaturePath, 'signature');
+        Lampiran::create([
+            'id_surat' => $surat->id_surat,
+            'jenis' => 'lampiran',
+            'nama_file' => 'salah-kirim.pdf',
+            'path_file' => $attachmentPath,
+            'ukuran_kb' => 1,
+        ]);
+        $surat->update(['path_tanda_tangan' => $signaturePath]);
+
+        $this->actingAs($pengirim)->delete(route('surat.destroy', $surat))
+            ->assertRedirect(route('surat.index'));
+        $this->assertDatabaseMissing('surat', ['id_surat' => $surat->id_surat]);
+        $this->assertDatabaseMissing('riwayat_status', ['id_surat' => $surat->id_surat]);
+        $this->assertDatabaseMissing('notifikasi', ['id_surat' => $surat->id_surat]);
+        $this->assertDatabaseMissing('lampiran', ['id_surat' => $surat->id_surat]);
+        Storage::disk('local')->assertMissing($attachmentPath);
+        Storage::disk('local')->assertMissing($signaturePath);
+
+        $suratRevisi = Surat::create([
+            'nomor_surat' => 'EDIT-003/'.now()->year,
+            'perihal' => 'Surat yang dikembalikan',
+            'tanggal_surat' => now()->toDateString(),
+            'id_pengirim' => $pengirim->id_pengguna,
+            'status_terkini' => Surat::PERLU_REVISI,
+        ]);
+        RiwayatStatus::create([
+            'id_surat' => $suratRevisi->id_surat,
+            'id_pengguna' => $admin->id_pengguna,
+            'status' => Surat::PERLU_REVISI,
+            'waktu' => now(),
+            'keterangan' => 'Perlu diperbaiki',
+        ]);
+        $this->actingAs($pengirim)->get(route('surat.edit', $suratRevisi))->assertOk();
+        $this->actingAs($pengirim)->delete(route('surat.destroy', $suratRevisi))
+            ->assertSessionHasErrors('surat');
+        $this->assertDatabaseHas('surat', ['id_surat' => $suratRevisi->id_surat]);
+
+        $suratKirimUlang = Surat::create([
+            'nomor_surat' => 'EDIT-004/'.now()->year,
+            'perihal' => 'Surat pernah direvisi lalu dikirim ulang',
+            'tanggal_surat' => now()->toDateString(),
+            'id_pengirim' => $pengirim->id_pengguna,
+            'status_terkini' => Surat::TERKIRIM,
+        ]);
+        RiwayatStatus::create([
+            'id_surat' => $suratKirimUlang->id_surat,
+            'id_pengguna' => $admin->id_pengguna,
+            'status' => Surat::PERLU_REVISI,
+            'waktu' => now(),
+            'keterangan' => 'Pernah diminta revisi',
+        ]);
+        $this->actingAs($pengirim)->delete(route('surat.destroy', $suratKirimUlang))
+            ->assertSessionHasErrors('surat');
+        $this->assertDatabaseHas('surat', ['id_surat' => $suratKirimUlang->id_surat]);
+
+        $suratTervalidasi = Surat::create([
+            'nomor_surat' => 'EDIT-005/'.now()->year,
+            'perihal' => 'Surat yang sudah divalidasi',
+            'tanggal_surat' => now()->toDateString(),
+            'id_pengirim' => $pengirim->id_pengguna,
+            'status_terkini' => Surat::DIVALIDASI,
+        ]);
+        $this->actingAs($pengirim)->get(route('surat.edit', $suratTervalidasi))
+            ->assertForbidden();
+        $this->actingAs($pengirim)->delete(route('surat.destroy', $suratTervalidasi))
+            ->assertSessionHasErrors('surat');
+        $this->assertSame(Surat::DIVALIDASI, $suratTervalidasi->fresh()->status_terkini);
+
+        $suratMilikPengirimLain = Surat::create([
+            'nomor_surat' => 'EDIT-006/'.now()->year,
+            'perihal' => 'Surat milik pengguna lain',
+            'tanggal_surat' => now()->toDateString(),
+            'id_pengirim' => $pengirimLain->id_pengguna,
+            'status_terkini' => Surat::TERKIRIM,
+        ]);
+        $this->actingAs($pengirim)->get(route('surat.edit', $suratMilikPengirimLain))
+            ->assertForbidden();
+        $this->actingAs($pengirim)->delete(route('surat.destroy', $suratMilikPengirimLain))
+            ->assertForbidden();
+    }
+
     public function test_alur_lengkap_disposisi_surat_dari_pengirim_hingga_selesai(): void
     {
         Storage::fake('local');
 
-        $pengirim = Pengguna::where('email', 'teknik@wkmail.ac.id')->firstOrFail();
-        $admin = Pengguna::where('email', 'admin@wkmail.ac.id')->firstOrFail();
-        $rektor = Pengguna::where('email', 'rektor@wkmail.ac.id')->firstOrFail();
-        $wr1 = Pengguna::where('email', 'wr1@wkmail.ac.id')->firstOrFail();
-        $baa = Pengguna::where('email', 'baa@wkmail.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $rektor = Pengguna::where('email', 'rektor@widyakarya.ac.id')->firstOrFail();
+        $wr1 = Pengguna::where('email', 'wr1ukwk@widyakarya.ac.id')->firstOrFail();
+        $baa = Pengguna::where('email', 'baa@widyakarya.ac.id')->firstOrFail();
 
         $unitWr1 = Unit::where('nama_unit', 'like', 'Wakil Rektor I%')->firstOrFail();
         $unitBaa = Unit::where('nama_unit', 'like', 'BAA%')->firstOrFail();
         $tpl = TemplateSurat::firstOrFail();
+        $isiSurat = $tpl->render($pengirim, 'Permohonan Jadwal Ujian Akhir Semester');
+        $this->assertStringContainsString('Nomor   : [Isi nomor surat]', $isiSurat);
+        $nomorSurat = '045/UAS/Q/IV/'.now()->year;
 
-        // 1. Pengirim membuat surat baru dengan lampiran
-        $res = $this->actingAs($pengirim)->post(route('surat.store'), [
+        // 1. Pengirim memilih jalur editor tambahan dan mengirim surat dengan nomor yang sudah tersedia.
+        $this->actingAs($pengirim)->get(route('surat.editor.create'))
+            ->assertOk()
+            ->assertSee('Nomor Surat')
+            ->assertSee('formulir tautan Drive');
+        $res = $this->actingAs($pengirim)->post(route('surat.editor.store'), [
             'id_template' => $tpl->id_template,
+            'nomor_surat' => $nomorSurat,
             'perihal' => 'Permohonan Jadwal Ujian Akhir Semester',
-            'isi_surat' => 'Isi permohonan jadwal UAS.',
+            'isi_surat' => $isiSurat,
             'tanggal_surat' => now()->toDateString(),
             'sifat_surat' => 'Urgent',
             'lampiran' => [UploadedFile::fake()->create('surat-uas.pdf', 120, 'application/pdf')],
@@ -52,6 +379,8 @@ class DisposisiAlurTest extends TestCase
 
         $surat = Surat::latest('id_surat')->firstOrFail();
         $this->assertSame(Surat::TERKIRIM, $surat->status_terkini);
+        $this->assertSame($nomorSurat, $surat->nomor_surat);
+        $this->assertStringContainsString('Nomor   : '.$nomorSurat, $surat->isi_surat);
         $this->assertCount(1, $surat->lampiran);
 
         // 2. Admin menolak untuk revisi
@@ -63,8 +392,9 @@ class DisposisiAlurTest extends TestCase
 
         // 3. Pengirim merevisi dan mengirim ulang
         $this->actingAs($pengirim)->put(route('surat.update', $surat), [
+            'nomor_surat' => $nomorSurat,
             'perihal' => 'Permohonan Jadwal Ujian Akhir Semester (Revisi)',
-            'isi_surat' => 'Isi permohonan jadwal UAS beserta lampiran.',
+            'isi_surat' => $tpl->render($pengirim, 'Permohonan Jadwal Ujian Akhir Semester (Revisi)'),
             'tanggal_surat' => now()->toDateString(),
             'sifat_surat' => 'Urgent',
         ])->assertRedirect(route('surat.show', $surat));
@@ -72,19 +402,50 @@ class DisposisiAlurTest extends TestCase
         $this->assertSame(Surat::TERKIRIM, $surat->fresh()->status_terkini);
 
         // 4. Admin memvalidasi & mengklasifikasi kode sumber B & bidang Q
+        $this->actingAs($admin)->get(route('surat.show', $surat))
+            ->assertOk()
+            ->assertDontSee('Saran Tujuan Disposisi');
+
         $this->actingAs($admin)->post(route('verifikasi.validasi', $surat), [
             'kode_sumber' => 'B',
             'kode_bidang' => 'Q',
-            'id_unit_saran' => $unitWr1->id_unit,
             'catatan_admin' => 'Berkas lengkap.',
         ])->assertRedirect(route('verifikasi.index'));
 
         $surat->refresh();
         $this->assertSame(Surat::DIVALIDASI, $surat->status_terkini);
         $this->assertSame('B-Q', $surat->kode_klasifikasi);
+        $this->assertNull($surat->id_unit_saran);
+        $this->assertSame($nomorSurat, $surat->nomor_surat);
+        $this->assertSame('B-001', $surat->nomor_agenda);
+        $this->assertSame(now()->year, $surat->tahun_agenda);
+        $this->assertStringContainsString('Nomor   : '.$surat->nomor_surat, $surat->isi_surat);
+
+        $docxPath = app(WordSuratService::class)->generateFromSurat($surat);
+        try {
+            $word = new \ZipArchive;
+            $this->assertTrue($word->open($docxPath));
+            $documentXml = $word->getFromName('word/document.xml');
+            $word->close();
+            $this->assertIsString($documentXml);
+            $this->assertStringContainsString($surat->nomor_surat, $documentXml);
+            $this->assertStringContainsString('Nomor', $documentXml);
+            $this->assertStringContainsString('Tanggal', $documentXml);
+            $this->assertStringContainsString('Perihal', $documentXml);
+            $this->assertStringNotContainsString('Sifat', $documentXml);
+        } finally {
+            @unlink($docxPath);
+        }
 
         // 5. Rektor membaca surat (otomatis berubah ke Dibaca) lalu memberi disposisi ke WR I
-        $this->actingAs($rektor)->get(route('surat.show', $surat))->assertOk();
+        $this->actingAs($rektor)->get(route('surat.show', $surat))
+            ->assertOk()
+            ->assertSee($surat->nomor_surat)
+            ->assertSee('Nomor')
+            ->assertSee('Tanggal')
+            ->assertSee('Perihal')
+            ->assertSee('onclick="window.print()"', false)
+            ->assertDontSee('Disarankan');
         $this->assertSame(Surat::DIBACA, $surat->fresh()->status_terkini);
 
         $this->actingAs($rektor)->post(route('rektor.disposisi', $surat), [
@@ -94,6 +455,13 @@ class DisposisiAlurTest extends TestCase
         ])->assertRedirect(route('rektor.index'));
 
         $this->assertSame(Surat::DIDISPOSISI, $surat->fresh()->status_terkini);
+        $this->assertDatabaseHas('riwayat_status', [
+            'id_surat' => $surat->id_surat,
+            'id_pengguna' => $rektor->id_pengguna,
+            'status' => Surat::DIDISPOSISI,
+            'keterangan' => 'Disetujui dan didisposisikan oleh Rektor ke '.$unitWr1->nama_unit
+                .'. Instruksi: Koordinasikan dengan BAA segera.',
+        ]);
         $dispWr = Disposisi::where('id_surat', $surat->id_surat)->firstOrFail();
 
         // 6. Wakil Rektor I meneruskan disposisi ke Unit Teknis BAA
@@ -136,10 +504,687 @@ class DisposisiAlurTest extends TestCase
         $this->actingAs($admin)->get(route('master.kode-bidang.index'))->assertOk();
     }
 
+    public function test_verification_queue_defaults_to_newest_received_date_and_can_sort_oldest_first(): void
+    {
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $nomorPerTanggal = [
+            '2026-12-01' => 'SRT/2026/12/DATE-OLD',
+            '2026-12-02' => 'SRT/2026/12/DATE-MID',
+            '2026-12-03' => 'SRT/2026/12/DATE-NEW',
+        ];
+
+        foreach ($nomorPerTanggal as $tanggal => $nomor) {
+            Surat::create([
+                'nomor_surat' => $nomor,
+                'perihal' => "Surat diterima {$tanggal}",
+                'tanggal_surat' => $tanggal,
+                'tanggal_diterima' => "{$tanggal} 09:00:00",
+                'sifat_surat' => 'Biasa',
+                'id_pengirim' => $pengirim->id_pengguna,
+                'status_terkini' => Surat::TERKIRIM,
+            ]);
+        }
+
+        $this->actingAs($admin)->get(route('verifikasi.index'))
+            ->assertOk()
+            ->assertSeeInOrder([
+                'SRT/2026/12/DATE-NEW',
+                'SRT/2026/12/DATE-MID',
+                'SRT/2026/12/DATE-OLD',
+            ]);
+
+        $this->actingAs($admin)->get(route('verifikasi.index', ['sort' => 'terlama']))
+            ->assertOk()
+            ->assertSeeInOrder([
+                'SRT/2026/12/DATE-OLD',
+                'SRT/2026/12/DATE-MID',
+                'SRT/2026/12/DATE-NEW',
+            ]);
+    }
+
+    public function test_dashboard_validation_and_disposition_queues_prioritize_urgent_then_newest_received_date(): void
+    {
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $rektor = Pengguna::where('email', 'rektor@widyakarya.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $letters = [
+            ['suffix' => 'URGENT-OLD', 'sifat' => 'Urgent', 'date' => '2026-12-01'],
+            ['suffix' => 'URGENT-NEW', 'sifat' => 'Urgent', 'date' => '2026-12-02'],
+            ['suffix' => 'REGULAR-OLD', 'sifat' => 'Biasa', 'date' => '2026-12-03'],
+            ['suffix' => 'REGULAR-NEW', 'sifat' => 'Biasa', 'date' => '2026-12-04'],
+        ];
+
+        foreach ([
+            'ADMIN' => Surat::TERKIRIM,
+            'REKTOR' => Surat::DIVALIDASI,
+        ] as $role => $status) {
+            foreach ($letters as $letter) {
+                Surat::create([
+                    'nomor_surat' => "DASH-{$role}-{$letter['suffix']}",
+                    'perihal' => "Urutan dashboard {$role} {$letter['suffix']}",
+                    'tanggal_surat' => $letter['date'],
+                    'tanggal_diterima' => "{$letter['date']} 09:00:00",
+                    'sifat_surat' => $letter['sifat'],
+                    'id_pengirim' => $pengirim->id_pengguna,
+                    'status_terkini' => $status,
+                ]);
+            }
+        }
+
+        $this->actingAs($admin)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSeeInOrder([
+                'DASH-ADMIN-URGENT-NEW',
+                'DASH-ADMIN-URGENT-OLD',
+                'DASH-ADMIN-REGULAR-NEW',
+                'DASH-ADMIN-REGULAR-OLD',
+            ]);
+
+        $this->actingAs($rektor)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSeeInOrder([
+                'DASH-REKTOR-URGENT-NEW',
+                'DASH-REKTOR-URGENT-OLD',
+                'DASH-REKTOR-REGULAR-NEW',
+                'DASH-REKTOR-REGULAR-OLD',
+            ]);
+    }
+
+    public function test_unit_dispositions_and_sender_letter_lists_prioritize_urgent_then_newest(): void
+    {
+        $unitTeknis = Pengguna::where('email', 'pustik@widyakarya.ac.id')->firstOrFail();
+        $wakilRektor = Pengguna::where('email', 'wr2ukwk@widyakarya.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $pengirimLain = Pengguna::where('email', 'feb@widyakarya.ac.id')->firstOrFail();
+        $unitCases = [
+            ['suffix' => 'URGENT-OLD', 'sifat' => 'Urgent', 'date' => '2026-12-01', 'status' => Surat::PENDING],
+            ['suffix' => 'URGENT-NEW', 'sifat' => 'Urgent', 'date' => '2026-12-02', 'status' => Surat::TERKIRIM],
+            ['suffix' => 'REGULAR-OLD', 'sifat' => 'Biasa', 'date' => '2026-12-03', 'status' => Surat::TERKIRIM],
+            ['suffix' => 'REGULAR-NEW', 'sifat' => 'Biasa', 'date' => '2026-12-04', 'status' => Surat::PENDING],
+        ];
+
+        foreach ($unitCases as $case) {
+            $surat = Surat::create([
+                'nomor_surat' => "UNIT-IV-{$case['suffix']}",
+                'perihal' => "Disposisi {$case['suffix']}",
+                'tanggal_surat' => $case['date'],
+                'tanggal_diterima' => "{$case['date']} 09:00:00",
+                'sifat_surat' => $case['sifat'],
+                'id_pengirim' => $pengirimLain->id_pengguna,
+                'status_terkini' => Surat::DIDISPOSISI,
+            ]);
+            Disposisi::create([
+                'id_surat' => $surat->id_surat,
+                'id_pemberi' => $wakilRektor->id_pengguna,
+                'id_unit_tujuan' => $unitTeknis->id_unit,
+                'instruksi' => 'Tindak lanjuti surat.',
+                'tanggal_disposisi' => "{$case['date']} 09:00:00",
+                'status' => $case['status'],
+            ]);
+        }
+
+        $unitExpectedOrder = [
+            'UNIT-IV-URGENT-NEW',
+            'UNIT-IV-URGENT-OLD',
+            'UNIT-IV-REGULAR-NEW',
+            'UNIT-IV-REGULAR-OLD',
+        ];
+        $this->actingAs($unitTeknis)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSeeInOrder($unitExpectedOrder);
+        $this->actingAs($unitTeknis)->get(route('disposisi.index'))
+            ->assertOk()
+            ->assertSeeInOrder($unitExpectedOrder);
+
+        $senderCases = [
+            ['suffix' => 'URGENT-OLD', 'sifat' => 'Urgent', 'date' => '2026-12-01'],
+            ['suffix' => 'URGENT-NEW', 'sifat' => 'Urgent', 'date' => '2026-12-02'],
+            ['suffix' => 'REGULAR-OLD', 'sifat' => 'Biasa', 'date' => '2026-12-03'],
+            ['suffix' => 'REGULAR-NEW', 'sifat' => 'Biasa', 'date' => '2026-12-04'],
+        ];
+        foreach ($senderCases as $case) {
+            Surat::create([
+                'nomor_surat' => "SURAT-V-{$case['suffix']}",
+                'perihal' => "Surat saya {$case['suffix']}",
+                'tanggal_surat' => $case['date'],
+                'tanggal_diterima' => "{$case['date']} 09:00:00",
+                'sifat_surat' => $case['sifat'],
+                'id_pengirim' => $pengirim->id_pengguna,
+                'status_terkini' => Surat::TERKIRIM,
+            ]);
+        }
+
+        $senderExpectedOrder = [
+            'SURAT-V-URGENT-NEW',
+            'SURAT-V-URGENT-OLD',
+            'SURAT-V-REGULAR-NEW',
+            'SURAT-V-REGULAR-OLD',
+        ];
+        $this->actingAs($pengirim)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSeeInOrder($senderExpectedOrder);
+        $this->actingAs($pengirim)->get(route('surat.index'))
+            ->assertOk()
+            ->assertSeeInOrder($senderExpectedOrder);
+
+        $yayasan = Pengguna::where('email', 'yayasan@widyakarya.ac.id')->firstOrFail();
+        foreach ($senderCases as $case) {
+            Surat::create([
+                'nomor_surat' => "SURAT-YAYASAN-{$case['suffix']}",
+                'perihal' => "Surat Yayasan {$case['suffix']}",
+                'tanggal_surat' => $case['date'],
+                'tanggal_diterima' => "{$case['date']} 09:00:00",
+                'sifat_surat' => $case['sifat'],
+                'id_pengirim' => $yayasan->id_pengguna,
+                'status_terkini' => Surat::TERKIRIM,
+            ]);
+        }
+
+        $yayasanExpectedOrder = [
+            'SURAT-YAYASAN-URGENT-NEW',
+            'SURAT-YAYASAN-URGENT-OLD',
+            'SURAT-YAYASAN-REGULAR-NEW',
+            'SURAT-YAYASAN-REGULAR-OLD',
+        ];
+        $this->actingAs($yayasan)->get(route('dashboard'))
+            ->assertOk()
+            ->assertSeeInOrder($yayasanExpectedOrder);
+        $this->actingAs($yayasan)->get(route('surat.index'))
+            ->assertOk()
+            ->assertSeeInOrder($yayasanExpectedOrder);
+    }
+
+    public function test_profile_signature_is_snapshotted_into_new_letters_and_embedded_in_word(): void
+    {
+        Storage::fake('local');
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+
+        $this->actingAs($pengirim)->put(route('profil.signature.update'), [
+            'tanda_tangan' => UploadedFile::fake()->createWithContent(
+                'ttd.png',
+                base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/AAAAAElFTkSuQmCC')
+            ),
+        ])->assertRedirect();
+
+        $pengirim->refresh();
+        $this->assertNotNull($pengirim->path_tanda_tangan);
+        Storage::disk('local')->assertExists($pengirim->path_tanda_tangan);
+        $this->actingAs($pengirim)->get(route('surat.editor.create'))
+            ->assertOk()
+            ->assertSee('Pratinjau Format Surat')
+            ->assertSee('Tanda tangan diambil dari profil');
+
+        $surat = app(DisposisiService::class)->kirimSurat($pengirim, [
+            'perihal' => 'Surat dengan tanda tangan profil',
+            'isi_surat' => "Isi surat.\n\nScientia ad Laborem,\nHormat kami,\nDekan Fakultas Teknik\nFakultas Teknik",
+            'tanggal_surat' => now()->toDateString(),
+            'sifat_surat' => 'Biasa',
+        ]);
+
+        $surat->refresh();
+        $this->assertNotNull($surat->path_tanda_tangan);
+        $this->assertNotSame($pengirim->path_tanda_tangan, $surat->path_tanda_tangan);
+        Storage::disk('local')->assertExists($surat->path_tanda_tangan);
+        $snapshotPath = $surat->path_tanda_tangan;
+        $this->actingAs($pengirim)->get(route('surat.signature', $surat))->assertOk();
+
+        $this->actingAs($pengirim)->put(route('profil.signature.update'), [
+            'tanda_tangan' => UploadedFile::fake()->createWithContent(
+                'ttd-baru.png',
+                base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/AAAAAElFTkSuQmCC')
+            ),
+        ])->assertRedirect();
+        $surat->refresh();
+        $this->assertSame($snapshotPath, $surat->path_tanda_tangan);
+        Storage::disk('local')->assertExists($snapshotPath);
+        $this->actingAs($pengirim)->get(route('surat.show', $surat))
+            ->assertOk()
+            ->assertSee('Tanda tangan pengirim');
+        $pengirimLain = Pengguna::where('email', 'hmjsi@widyakarya.ac.id')->firstOrFail();
+        $this->actingAs($pengirimLain)->get(route('surat.signature', $surat))->assertForbidden();
+
+        $docxPath = app(WordSuratService::class)->generateFromSurat($surat);
+        $archive = new \ZipArchive;
+        $this->assertTrue($archive->open($docxPath));
+        $documentXml = $archive->getFromName('word/document.xml');
+        $relationshipsXml = $archive->getFromName('word/_rels/document.xml.rels');
+        $mediaFiles = [];
+        for ($index = 0; $index < $archive->numFiles; $index++) {
+            $name = $archive->getNameIndex($index);
+            if (preg_match('#^word/media/wkmail-signature-[^/]+\\.(png|jpg)$#', $name)) {
+                $mediaFiles[] = $name;
+            }
+        }
+        $archive->close();
+        @unlink($docxPath);
+
+        $this->assertNotEmpty($mediaFiles);
+        $this->assertStringContainsString('<w:drawing>', $documentXml);
+        $this->assertStringContainsString('r:embed="rIdWkmailSignature"', $documentXml);
+        $this->assertStringContainsString(basename($mediaFiles[0]), $relationshipsXml);
+        $this->assertTrue((new \DOMDocument)->loadXML($documentXml));
+        $this->assertTrue((new \DOMDocument)->loadXML($relationshipsXml));
+    }
+
+    public function test_admin_can_forward_rektor_disposition_to_technical_units(): void
+    {
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $rektor = Pengguna::where('email', 'rektor@widyakarya.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $unitWr = Unit::where('nama_unit', 'like', 'Wakil Rektor I%')->firstOrFail();
+        $unitBaa = Unit::where('nama_unit', 'like', 'BAA%')->firstOrFail();
+        $unitBau = Unit::where('nama_unit', 'like', 'BAU%')->firstOrFail();
+        $surat = Surat::create([
+            'nomor_surat' => 'SRT/2026/12/ADMIN-FORWARD',
+            'perihal' => 'Koordinasi layanan administrasi',
+            'tanggal_surat' => now()->toDateString(),
+            'id_pengirim' => $pengirim->id_pengguna,
+            'status_terkini' => Surat::DIBACA,
+        ]);
+
+        $this->actingAs($rektor)->post(route('rektor.disposisi', $surat), [
+            'unit_tujuan' => [$unitWr->id_unit],
+            'instruksi' => 'Koordinasikan tindak lanjut.',
+        ])->assertRedirect(route('rektor.index'));
+
+        $disposisiWr = Disposisi::where('id_surat', $surat->id_surat)->firstOrFail();
+
+        $this->actingAs($admin)->get(route('surat.show', $surat))
+            ->assertOk()
+            ->assertSee('Penerusan oleh Admin Rektorat');
+
+        $this->actingAs($admin)->post(route('disposisi.teruskan', $disposisiWr), [
+            'unit_tujuan' => [$unitBaa->id_unit, $unitBau->id_unit],
+            'instruksi' => 'Tindak lanjuti sesuai kebutuhan.',
+        ])->assertRedirect(route('surat.show', $surat));
+
+        $this->assertSame(Surat::DIDISPOSISI, $disposisiWr->fresh()->status);
+        $this->assertDatabaseHas('disposisi', [
+            'id_induk_disposisi' => $disposisiWr->id_disposisi,
+            'id_pemberi' => $admin->id_pengguna,
+            'id_unit_tujuan' => $unitBaa->id_unit,
+        ]);
+        $this->assertDatabaseHas('riwayat_status', [
+            'id_surat' => $surat->id_surat,
+            'id_pengguna' => $admin->id_pengguna,
+            'status' => Surat::DIDISPOSISI,
+            'keterangan' => 'Admin Rektorat ('.$admin->nama.') meneruskan disposisi dari '
+                .$unitWr->nama_unit.' ke '.$unitBaa->nama_unit.', '.$unitBau->nama_unit
+                .'. Instruksi: Tindak lanjuti sesuai kebutuhan.',
+        ]);
+    }
+
+    public function test_admin_cannot_forward_a_technical_unit_disposition(): void
+    {
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $rektor = Pengguna::where('email', 'rektor@widyakarya.ac.id')->firstOrFail();
+        $wr = Pengguna::where('email', 'wr1ukwk@widyakarya.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $unitWr = Unit::where('nama_unit', 'like', 'Wakil Rektor I%')->firstOrFail();
+        $unitTeknis = Unit::where('nama_unit', 'like', 'BAA%')->firstOrFail();
+        $surat = Surat::create([
+            'nomor_surat' => 'SRT/2026/12/ADMIN-CHILD',
+            'perihal' => 'Tindak lanjut unit teknis',
+            'tanggal_surat' => now()->toDateString(),
+            'id_pengirim' => $pengirim->id_pengguna,
+            'status_terkini' => Surat::DIBACA,
+        ]);
+
+        $this->actingAs($rektor)->post(route('rektor.disposisi', $surat), [
+            'unit_tujuan' => [$unitWr->id_unit],
+            'instruksi' => 'Mohon ditindaklanjuti.',
+        ])->assertRedirect(route('rektor.index'));
+
+        $disposisiWr = Disposisi::where('id_surat', $surat->id_surat)->firstOrFail();
+        $this->actingAs($wr)->post(route('disposisi.teruskan', $disposisiWr), [
+            'unit_tujuan' => [$unitTeknis->id_unit],
+            'instruksi' => 'Tindak lanjuti secara teknis.',
+        ])->assertRedirect(route('disposisi.index'));
+
+        $disposisiTeknis = Disposisi::where('id_induk_disposisi', $disposisiWr->id_disposisi)->firstOrFail();
+        $this->actingAs($admin)->post(route('disposisi.teruskan', $disposisiTeknis), [
+            'unit_tujuan' => [$unitTeknis->id_unit],
+            'instruksi' => 'Penerusan tidak diizinkan.',
+        ])->assertForbidden();
+    }
+
+    public function test_rektor_can_view_own_letter_but_not_unvalidated_letters_from_others(): void
+    {
+        $rektor = Pengguna::where('email', 'rektor@widyakarya.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+
+        $suratRektor = Surat::create([
+            'nomor_surat' => 'SRT/2026/12/0100',
+            'perihal' => 'Surat milik Rektor',
+            'isi_surat' => 'Surat ini sudah tercatat atas nama Rektor.',
+            'tanggal_surat' => now()->toDateString(),
+            'sifat_surat' => 'Biasa',
+            'id_pengirim' => $rektor->id_pengguna,
+            'status_terkini' => Surat::TERKIRIM,
+        ]);
+
+        $this->actingAs($rektor)->get(route('surat.show', $suratRektor))
+            ->assertOk()
+            ->assertSee('Surat milik Rektor');
+        $this->actingAs($rektor)->get(route('surat.index'))
+            ->assertOk()
+            ->assertSee('Surat milik Rektor');
+
+        $suratPengirimLain = Surat::create([
+            'nomor_surat' => 'SRT/2026/12/0101',
+            'perihal' => 'Surat Pengirim Lain',
+            'tanggal_surat' => now()->toDateString(),
+            'sifat_surat' => 'Biasa',
+            'id_pengirim' => $pengirim->id_pengguna,
+            'status_terkini' => Surat::TERKIRIM,
+        ]);
+
+        $this->actingAs($rektor)->get(route('surat.show', $suratPengirimLain))
+            ->assertForbidden();
+    }
+
+    public function test_only_internal_sender_roles_can_open_the_submission_form(): void
+    {
+        $accounts = Pengguna::whereIn('email', [
+            'admin@widyakarya.ac.id',
+            'rektor@widyakarya.ac.id',
+            'wr1ukwk@widyakarya.ac.id',
+            'pustik@widyakarya.ac.id',
+            'yayasan@widyakarya.ac.id',
+        ])->get();
+
+        foreach ($accounts as $account) {
+            $this->actingAs($account)->get(route('surat.create'))->assertForbidden();
+            $this->actingAs($account)->get(route('surat.editor.create'))->assertForbidden();
+            $this->actingAs($account)->post(route('surat.store'), [
+                'perihal' => 'Surat uji akses '.$account->email,
+                'isi_surat' => 'Surat uji akses '.$account->email,
+                'tanggal_surat' => now()->toDateString(),
+                'sifat_surat' => 'Biasa',
+            ])->assertForbidden();
+        }
+
+        $this->assertDatabaseCount('surat', 0);
+
+        $hmj = Pengguna::where('email', 'hmjsi@widyakarya.ac.id')->firstOrFail();
+        $this->actingAs($hmj)->get(route('surat.create'))->assertOk();
+        $this->actingAs($hmj)->get(route('surat.editor.create'))->assertOk();
+    }
+
+    public function test_sender_cannot_edit_processed_or_other_senders_letters(): void
+    {
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
+        $pengirimLain = Pengguna::where('email', 'feb@widyakarya.ac.id')->firstOrFail();
+
+        $suratAktif = Surat::create([
+            'nomor_surat' => 'SRT/2026/12/0102',
+            'perihal' => 'Surat yang sedang diproses',
+            'tanggal_surat' => now()->toDateString(),
+            'sifat_surat' => 'Biasa',
+            'id_pengirim' => $pengirim->id_pengguna,
+            'status_terkini' => Surat::DIVALIDASI,
+        ]);
+        $suratMilikPengirimLain = Surat::create([
+            'nomor_surat' => 'SRT/2026/12/0103',
+            'perihal' => 'Surat milik pengirim lain',
+            'tanggal_surat' => now()->toDateString(),
+            'sifat_surat' => 'Biasa',
+            'id_pengirim' => $pengirimLain->id_pengguna,
+            'status_terkini' => Surat::PERLU_REVISI,
+        ]);
+
+        $this->actingAs($pengirim)->get(route('surat.edit', $suratAktif))->assertForbidden();
+        $this->actingAs($pengirim)->put(route('surat.update', $suratAktif), [])->assertForbidden();
+        $this->actingAs($pengirim)->get(route('surat.edit', $suratMilikPengirimLain))->assertForbidden();
+    }
+
+    public function test_admin_can_register_an_external_letter_without_becoming_its_sender(): void
+    {
+        Storage::fake('local');
+        $this->mock(PdfTextExtractionService::class)
+            ->shouldReceive('extractFiles')
+            ->once()
+            ->andReturn('Isi surat lengkap hasil ekstraksi PDF.');
+
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $this->actingAs($admin)->get(route('surat.eksternal.create'))->assertOk();
+
+        $this->actingAs($admin)->post(route('surat.eksternal.store'), [
+            'nomor_surat' => '045/YPTK/XII/2026',
+            'perihal' => 'Undangan Rapat Koordinasi',
+            'tanggal_surat' => '2026-12-01',
+            'sifat_surat' => 'Biasa',
+            'kode_sumber' => 'A',
+            'nama_pengirim_eksternal' => 'Budi Santoso',
+            'instansi_pengirim_eksternal' => 'Yayasan PTK Adisucipto',
+            'isi_surat' => 'Undangan rapat koordinasi universitas.',
+            'lampiran' => [UploadedFile::fake()->create('undangan.pdf', 100, 'application/pdf')],
+        ])->assertRedirect();
+
+        $surat = Surat::where('nomor_surat', '045/YPTK/XII/2026')->firstOrFail();
+        $this->actingAs($admin)->get(route('verifikasi.index'))
+            ->assertOk()
+            ->assertSee($surat->perihal)
+            ->assertSee('Budi Santoso');
+
+        $this->assertNull($surat->id_pengirim);
+        $this->assertSame('Budi Santoso', $surat->nama_pengirim_eksternal);
+        $this->assertSame('Yayasan PTK Adisucipto', $surat->instansi_pengirim_eksternal);
+        $this->assertSame('A', $surat->kode_sumber);
+        $this->assertSame(Surat::TERKIRIM, $surat->status_terkini);
+        $this->assertNotNull($surat->tanggal_diterima);
+        $this->assertSame('Budi Santoso', $surat->nama_pengirim_tampilan);
+        $this->assertSame('Yayasan PTK Adisucipto', $surat->unit_pengirim_tampilan);
+        $this->assertSame('Isi surat lengkap hasil ekstraksi PDF.', $surat->isi_surat_eksternal);
+        $this->assertCount(1, $surat->lampiran);
+
+        $wordPath = app(WordSuratService::class)->generateFromSurat($surat);
+        try {
+            $word = new \ZipArchive;
+            $this->assertTrue($word->open($wordPath));
+            $documentXml = $word->getFromName('word/document.xml');
+            $word->close();
+
+            $this->assertIsString($documentXml);
+            $this->assertStringContainsString('Undangan rapat koordinasi universitas.', $documentXml);
+            $this->assertStringContainsString('Ringkasan Admin', $documentXml);
+            $this->assertStringContainsString('Isi Surat Asli (hasil ekstraksi PDF)', $documentXml);
+            $this->assertStringContainsString('Isi surat lengkap hasil ekstraksi PDF.', $documentXml);
+            $this->assertCount(1, $surat->lampiran);
+        } finally {
+            @unlink($wordPath);
+        }
+
+        $waktuDiterima = $surat->tanggal_diterima->toDateTimeString();
+        $this->actingAs($admin)->post(route('verifikasi.validasi', $surat), [
+            'kode_sumber' => 'A',
+            'kode_bidang' => 'Q',
+            'catatan_admin' => 'Surat eksternal telah diperiksa.',
+        ])->assertRedirect(route('verifikasi.index'));
+
+        $this->assertSame($waktuDiterima, $surat->fresh()->tanggal_diterima->toDateTimeString());
+        $this->assertSame('045/YPTK/XII/2026', $surat->fresh()->nomor_surat);
+        $this->assertDatabaseHas('riwayat_status', [
+            'id_surat' => $surat->id_surat,
+            'id_pengguna' => $admin->id_pengguna,
+            'status' => Surat::TERKIRIM,
+        ]);
+
+        $this->actingAs($admin)->get(route('verifikasi.index', ['tab' => 'tervalidasi']))
+            ->assertOk()
+            ->assertSee($surat->perihal);
+    }
+
+    public function test_external_letter_cannot_be_validated_with_internal_source_code(): void
+    {
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $surat = Surat::create([
+            'nomor_surat' => '048/YPTK/XII/2026',
+            'perihal' => 'Surat Eksternal Uji Kode',
+            'tanggal_surat' => '2026-12-01',
+            'sifat_surat' => 'Biasa',
+            'kode_sumber' => 'A',
+            'id_pengirim' => null,
+            'nama_pengirim_eksternal' => 'Budi Santoso',
+            'instansi_pengirim_eksternal' => 'Yayasan PTK Adisucipto',
+            'status_terkini' => Surat::TERKIRIM,
+        ]);
+
+        $this->actingAs($admin)->post(route('verifikasi.validasi', $surat), [
+            'kode_sumber' => 'B',
+            'kode_bidang' => 'Q',
+        ])->assertSessionHasErrors('kode_sumber');
+
+        $this->assertSame(Surat::TERKIRIM, $surat->fresh()->status_terkini);
+    }
+
+    public function test_admin_can_correct_and_resubmit_an_external_letter_while_archiving_its_old_pdf(): void
+    {
+        Storage::fake('local');
+
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $surat = Surat::create([
+            'nomor_surat' => '049/YPTK/XII/2026',
+            'perihal' => 'Permohonan Sarana Kampus',
+            'isi_surat' => 'Ringkasan awal.',
+            'isi_surat_eksternal' => 'Isi dari PDF awal.',
+            'tanggal_surat' => '2026-12-01',
+            'tanggal_diterima' => now(),
+            'sifat_surat' => 'Biasa',
+            'kode_sumber' => 'A',
+            'id_pengirim' => null,
+            'nama_pengirim_eksternal' => 'Budi Santoso',
+            'instansi_pengirim_eksternal' => 'Yayasan PTK Adisucipto',
+            'status_terkini' => Surat::TERKIRIM,
+        ]);
+        $oldFile = UploadedFile::fake()->create('surat-awal.pdf', 100, 'application/pdf');
+        $oldPath = $oldFile->store("surat/{$surat->id_surat}/lampiran", 'local');
+        $oldAttachment = Lampiran::create([
+            'id_surat' => $surat->id_surat,
+            'jenis' => 'lampiran',
+            'nama_file' => 'surat-awal.pdf',
+            'path_file' => $oldPath,
+            'ukuran_kb' => 100,
+        ]);
+
+        $this->actingAs($admin)->post(route('verifikasi.tolak', $surat), [
+            'catatan_revisi' => 'Mohon unggah surat yang telah ditandatangani.',
+        ])->assertRedirect(route('verifikasi.index'));
+
+        $this->assertSame(Surat::PERLU_REVISI, $surat->fresh()->status_terkini);
+        $this->actingAs($admin)->get(route('verifikasi.index', ['tab' => 'revisi']))
+            ->assertOk()
+            ->assertSee(route('surat.eksternal.edit', $surat));
+        $this->actingAs($admin)->get(route('surat.eksternal.edit', $surat))
+            ->assertOk()
+            ->assertSee('Mohon unggah surat yang telah ditandatangani.');
+
+        $this->mock(PdfTextExtractionService::class)
+            ->shouldReceive('extractFiles')
+            ->once()
+            ->andReturn('Isi dari PDF pengganti.');
+
+        $newFile = UploadedFile::fake()->create('surat-baru.pdf', 120, 'application/pdf');
+        $this->actingAs($admin)->put(route('surat.eksternal.update', $surat), [
+            'nomor_surat' => $surat->nomor_surat,
+            'perihal' => 'Permohonan Sarana Kampus',
+            'isi_surat' => 'Ringkasan yang diperbaiki.',
+            'tanggal_surat' => '2026-12-01',
+            'sifat_surat' => 'Biasa',
+            'kode_sumber' => 'A',
+            'nama_pengirim_eksternal' => 'Budi Santoso',
+            'instansi_pengirim_eksternal' => 'Yayasan PTK Adisucipto',
+            'lampiran' => [$newFile],
+        ])->assertRedirect(route('surat.show', $surat));
+
+        $surat->refresh();
+        $this->assertSame(Surat::TERKIRIM, $surat->status_terkini);
+        $this->assertSame('Isi dari PDF pengganti.', $surat->isi_surat_eksternal);
+        $this->assertNull($surat->catatan_admin);
+        $this->assertCount(1, $surat->lampiran);
+        $this->assertCount(1, $surat->lampiranDiganti);
+        $this->assertNotNull($oldAttachment->fresh()->diganti_pada);
+        Storage::disk('local')->assertExists($oldPath);
+
+        $wordPath = app(WordSuratService::class)->generateFromSurat($surat);
+        try {
+            $word = new \ZipArchive;
+            $this->assertTrue($word->open($wordPath));
+            $documentXml = $word->getFromName('word/document.xml');
+            $word->close();
+
+            $this->assertIsString($documentXml);
+            $this->assertStringContainsString('Isi dari PDF pengganti.', $documentXml);
+            $this->assertStringNotContainsString('Isi dari PDF awal.', $documentXml);
+        } finally {
+            @unlink($wordPath);
+        }
+    }
+
+    public function test_external_registration_rejects_non_pdf_original_letters(): void
+    {
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+
+        $this->actingAs($admin)->from(route('surat.eksternal.create'))
+            ->post(route('surat.eksternal.store'), [
+                'nomor_surat' => '046/YPTK/XII/2026',
+                'perihal' => 'Undangan Rapat',
+                'tanggal_surat' => '2026-12-01',
+                'sifat_surat' => 'Biasa',
+                'kode_sumber' => 'A',
+                'nama_pengirim_eksternal' => 'Budi Santoso',
+                'instansi_pengirim_eksternal' => 'Yayasan PTK Adisucipto',
+                'lampiran' => [UploadedFile::fake()->create('undangan.docx', 100)],
+            ])
+            ->assertRedirect(route('surat.eksternal.create'))
+            ->assertSessionHasErrors('lampiran.0');
+
+        $this->assertDatabaseCount('surat', 0);
+    }
+
+    public function test_existing_external_letter_is_extracted_when_word_is_downloaded(): void
+    {
+        Storage::fake('local');
+
+        $admin = Pengguna::where('email', 'admin@widyakarya.ac.id')->firstOrFail();
+        $surat = Surat::create([
+            'nomor_surat' => '047/YPTK/XII/2026',
+            'perihal' => 'Surat Eksternal Lama',
+            'isi_surat' => 'Ringkasan Admin.',
+            'tanggal_surat' => '2026-12-01',
+            'tanggal_diterima' => now(),
+            'sifat_surat' => 'Biasa',
+            'kode_sumber' => 'A',
+            'id_pengirim' => null,
+            'nama_pengirim_eksternal' => 'Budi Santoso',
+            'instansi_pengirim_eksternal' => 'Yayasan PTK Adisucipto',
+            'status_terkini' => Surat::TERKIRIM,
+        ]);
+        $file = UploadedFile::fake()->create('surat-asli.pdf', 100, 'application/pdf');
+        $path = $file->store("surat/{$surat->id_surat}/lampiran", 'local');
+        Lampiran::create([
+            'id_surat' => $surat->id_surat,
+            'jenis' => 'lampiran',
+            'nama_file' => 'surat-asli.pdf',
+            'path_file' => $path,
+            'ukuran_kb' => 100,
+        ]);
+
+        $this->mock(PdfTextExtractionService::class)
+            ->shouldReceive('extractStoredFiles')
+            ->once()
+            ->andReturn('Isi surat lama hasil ekstraksi.');
+
+        $this->actingAs($admin)->get(route('surat.word', $surat))->assertOk();
+
+        $this->assertSame('Isi surat lama hasil ekstraksi.', $surat->fresh()->isi_surat_eksternal);
+    }
+
     public function test_rektor_can_unarchive_a_legacy_archived_letter_and_restore_its_previous_status(): void
     {
-        $pengirim = Pengguna::where('email', 'hmjsi@wkmail.ac.id')->firstOrFail();
-        $rektor = Pengguna::where('email', 'rektor@wkmail.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'hmjsi@widyakarya.ac.id')->firstOrFail();
+        $rektor = Pengguna::where('email', 'rektor@widyakarya.ac.id')->firstOrFail();
         $surat = Surat::create([
             'nomor_surat' => 'SRT/2026/11/0098',
             'perihal' => 'Permohonan Kegiatan HMJ',
@@ -181,11 +1226,11 @@ class DisposisiAlurTest extends TestCase
 
     public function test_multi_unit_forwarding_keeps_pustik_inbox_open_until_both_units_finish(): void
     {
-        $pengirim = Pengguna::where('email', 'hmjsi@wkmail.ac.id')->firstOrFail();
-        $rektor = Pengguna::where('email', 'rektor@wkmail.ac.id')->firstOrFail();
-        $wr2 = Pengguna::where('email', 'wr2@wkmail.ac.id')->firstOrFail();
-        $bau = Pengguna::where('email', 'bau@wkmail.ac.id')->firstOrFail();
-        $pustik = Pengguna::where('email', 'pustik@wkmail.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'hmjsi@widyakarya.ac.id')->firstOrFail();
+        $rektor = Pengguna::where('email', 'rektor@widyakarya.ac.id')->firstOrFail();
+        $wr2 = Pengguna::where('email', 'wr2ukwk@widyakarya.ac.id')->firstOrFail();
+        $bau = Pengguna::where('email', 'bau@widyakarya.ac.id')->firstOrFail();
+        $pustik = Pengguna::where('email', 'pustik@widyakarya.ac.id')->firstOrFail();
         $unitWr2 = Unit::where('nama_unit', 'like', 'Wakil Rektor II%')->firstOrFail();
         $unitBau = Unit::where('nama_unit', 'like', 'BAU%')->firstOrFail();
         $unitPustik = Unit::where('nama_unit', 'like', 'PUSTIK%')->firstOrFail();
@@ -247,7 +1292,7 @@ class DisposisiAlurTest extends TestCase
     {
         Storage::fake('local');
 
-        $pengirim = Pengguna::where('email', 'teknik@wkmail.ac.id')->firstOrFail();
+        $pengirim = Pengguna::where('email', 'teknik@widyakarya.ac.id')->firstOrFail();
         $surat = Surat::create([
             'nomor_surat' => '098/FT-UKWK/X/2026',
             'perihal' => 'Permohonan Awal Laboratorium',
@@ -269,7 +1314,7 @@ class DisposisiAlurTest extends TestCase
             'tanggal_surat' => '27 Oktober 2026',
             'sifat_surat' => 'Urgent',
             'perihal' => 'Permohonan Penggunaan Laboratorium Terpadu (diedit di Word)',
-            'isi_surat' => "Nomor : 099/FT-UKWK/X/2026\nTanggal : 27 Oktober 2026\nSifat : Urgent\nPerihal : Permohonan Penggunaan Laboratorium Terpadu (diedit di Word)\n\nDengan hormat,\nParagraf pertama yang telah diedit di Microsoft Word.\nTerima kasih.\n\nScientia ad Laborem,\nHormat kami,\nKetua HMJ Sistem Informasi eCommerce\nFakultas Teknik",
+            'isi_surat' => "Nomor : 099/FT-UKWK/X/2026\nTanggal : 27 Oktober 2026\nPerihal : Permohonan Penggunaan Laboratorium Terpadu (diedit di Word)\n\nDengan hormat,\nParagraf pertama yang telah diedit di Microsoft Word.\nTerima kasih.\n\nScientia ad Laborem,\nHormat kami,\nKetua HMJ Sistem Informasi eCommerce\nFakultas Teknik",
         ]);
 
         $archive = new \ZipArchive;
@@ -283,11 +1328,12 @@ class DisposisiAlurTest extends TestCase
         $this->assertStringContainsString('<w:jc w:val="both"/>', $documentXml);
         $this->assertStringContainsString('<w:jc w:val="right"/>', $documentXml);
         $this->assertStringContainsString('w:before="1000"', $documentXml);
+        $this->assertStringNotContainsString('Sifat', $documentXml);
         $this->assertTrue((new \DOMDocument)->loadXML($documentXml));
 
         $extracted = $wordService->extractFromDocx($docxPath);
         $this->assertSame('099/FT-UKWK/X/2026', $extracted['nomor_surat']);
-        $this->assertSame('Urgent', $extracted['sifat_surat']);
+        $this->assertNull($extracted['sifat_surat']);
         $this->assertSame('Permohonan Penggunaan Laboratorium Terpadu (diedit di Word)', $extracted['perihal']);
         $this->assertSame(
             "Dengan hormat,\nParagraf pertama yang telah diedit di Microsoft Word.\nTerima kasih.\nScientia ad Laborem,\nHormat kami,\nKetua HMJ Sistem Informasi eCommerce\nFakultas Teknik",
@@ -296,6 +1342,8 @@ class DisposisiAlurTest extends TestCase
 
         $this->actingAs($pengirim)->get(route('surat.show', $surat))
             ->assertOk()
+            ->assertSee('class="whitespace-pre-wrap text-justify break-words"', false)
+            ->assertSee('class="mt-4 ml-auto max-w-[16rem] whitespace-pre-line text-right"', false)
             ->assertSee('class="print-only"', false)
             ->assertSee('class="print-letter"', false)
             ->assertSee('class="print-signature"', false);

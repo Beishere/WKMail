@@ -6,6 +6,7 @@ use App\Models\Surat;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use ZipArchive;
 
@@ -20,6 +21,8 @@ class WordSuratService
      *   sifat_surat?: ?string,
      *   perihal?: ?string,
      *   isi_surat?: ?string,
+     *   isi_surat_eksternal?: ?string,
+     *   signature_path?: ?string,
      *   template_path?: ?string
      * }  $data
      * @return string Path ke berkas sementara (.docx)
@@ -53,11 +56,15 @@ class WordSuratService
             throw new RuntimeException('Struktur word/document.xml tidak ditemukan di dalam template.');
         }
 
-        $nomor = trim((string) ($data['nomor_surat'] ?? '')) ?: '[Otomatis Saat Dikirim]';
+        $nomor = trim((string) ($data['nomor_surat'] ?? '')) ?: '[Isi nomor surat]';
         $tanggal = trim((string) ($data['tanggal_surat'] ?? '')) ?: now()->translatedFormat('d F Y');
-        $sifat = trim((string) ($data['sifat_surat'] ?? 'Biasa')) ?: 'Biasa';
         $perihal = trim((string) ($data['perihal'] ?? '')) ?: '-';
         $isi = $this->bodyWithoutMetadata((string) ($data['isi_surat'] ?? ''));
+        $isiEksternal = trim((string) ($data['isi_surat_eksternal'] ?? ''));
+        $signature = null;
+        if ($isiEksternal === '' && ! empty($data['signature_path'])) {
+            $signature = $this->addSignatureImage($zip, $data['signature_path']);
+        }
 
         $paragraphsXml = '';
 
@@ -65,7 +72,6 @@ class WordSuratService
         $metaLines = [
             ['Nomor', $nomor],
             ['Tanggal', $tanggal],
-            ['Sifat', $sifat],
             ['Perihal', $perihal],
         ];
 
@@ -76,19 +82,39 @@ class WordSuratService
         // Baris kosong pemisah antara atribut & isi surat
         $paragraphsXml .= $this->buildParagraphXml('', false);
 
-        $isiTerpisah = $this->splitSignatureBlock($isi);
-        $lines = $isiTerpisah['body'] !== '' ? explode("\n", $isiTerpisah['body']) : ['[Tuliskan isi surat di sini...]'];
-        foreach ($lines as $line) {
-            $paragraphsXml .= $this->buildParagraphXml($line, false);
-        }
+        if ($isiEksternal !== '') {
+            if ($isi !== '') {
+                $paragraphsXml .= $this->buildParagraphXml('Ringkasan Admin', true);
+                foreach (explode("\n", $isi) as $line) {
+                    $paragraphsXml .= $this->buildParagraphXml($line);
+                }
+                $paragraphsXml .= '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+            }
 
-        foreach ($isiTerpisah['closing'] as $index => $line) {
-            $paragraphsXml .= $this->buildSignatureParagraphXml($line, $index === 0 ? 480 : 0, true);
-        }
+            $paragraphsXml .= $this->buildParagraphXml('Isi Surat Asli (hasil ekstraksi PDF)', true);
+            foreach (explode("\n", str_replace(["\r\n", "\r"], "\n", $isiEksternal)) as $line) {
+                $paragraphsXml .= $this->buildParagraphXml($line);
+            }
+        } else {
+            $isiTerpisah = $this->splitSignatureBlock($isi);
+            $lines = $isiTerpisah['body'] !== '' ? explode("\n", $isiTerpisah['body']) : ['[Tuliskan isi surat di sini...]'];
+            foreach ($lines as $line) {
+                $paragraphsXml .= $this->buildParagraphXml($line, false);
+            }
 
-        foreach ($isiTerpisah['signer'] as $index => $line) {
-            $lastSignerLine = $index === array_key_last($isiTerpisah['signer']);
-            $paragraphsXml .= $this->buildSignatureParagraphXml($line, $index === 0 ? 1000 : 0, ! $lastSignerLine);
+            foreach ($isiTerpisah['closing'] as $index => $line) {
+                $paragraphsXml .= $this->buildSignatureParagraphXml($line, $index === 0 ? 480 : 0, true);
+            }
+
+            if ($signature) {
+                $paragraphsXml .= $this->buildSignatureImageParagraphXml($signature);
+            }
+
+            foreach ($isiTerpisah['signer'] as $index => $line) {
+                $lastSignerLine = $index === array_key_last($isiTerpisah['signer']);
+                $spaceBefore = $index === 0 && ! $signature ? 1000 : 0;
+                $paragraphsXml .= $this->buildSignatureParagraphXml($line, $spaceBefore, ! $lastSignerLine);
+            }
         }
 
         // Ganti paragraf kosong bawaan sebelum <w:sectPr dengan paragraf isi surat
@@ -216,6 +242,10 @@ class WordSuratService
             'sifat_surat' => $surat->sifat_surat,
             'perihal' => $surat->perihal,
             'isi_surat' => $surat->isi_surat,
+            'isi_surat_eksternal' => $surat->isi_surat_eksternal,
+            'signature_path' => $surat->path_tanda_tangan
+                ? Storage::disk('local')->path($surat->path_tanda_tangan)
+                : null,
             'template_path' => $templatePath,
         ]);
     }
@@ -281,7 +311,10 @@ class WordSuratService
             if ($inHeaderBlock && $idx <= 6) {
                 if (preg_match('/^Nomor\s*:\s*(.+)$/iu', $trimmed, $m)) {
                     $val = trim($m[1]);
-                    if ($val !== '' && ! str_contains($val, '[Otomatis')) {
+                    if ($val !== ''
+                        && ! str_contains($val, '[Otomatis')
+                        && ! str_contains($val, '[Isi nomor surat]')
+                        && ! str_contains($val, '[Diterbitkan setelah verifikasi Admin]')) {
                         $nomor = $val;
                     }
 
@@ -369,5 +402,144 @@ class WordSuratService
 
         return '<w:p><w:pPr>'.$keep.'<w:spacing '.$before.'w:after="0" w:line="276" w:lineRule="auto"/><w:jc w:val="right"/></w:pPr>'
             .'<w:r><w:rPr>'.$font.$size.'</w:rPr><w:t xml:space="preserve">'.$escaped.'</w:t></w:r></w:p>';
+    }
+
+    /**
+     * Add the sender's private signature image to the document package.
+     *
+     * @return array{id: string, width: int, height: int}
+     */
+    protected function addSignatureImage(ZipArchive $zip, string $path): array
+    {
+        if (! is_file($path)) {
+            throw new RuntimeException('File tanda tangan tidak ditemukan.');
+        }
+
+        $imageInfo = @getimagesize($path);
+        if ($imageInfo === false || ! in_array($imageInfo[2], [IMAGETYPE_PNG, IMAGETYPE_JPEG], true)) {
+            throw new RuntimeException('File tanda tangan harus berupa gambar PNG atau JPG yang valid.');
+        }
+
+        $extension = $imageInfo[2] === IMAGETYPE_PNG ? 'png' : 'jpg';
+        $mediaPath = 'word/media/wkmail-signature-'.bin2hex(random_bytes(6)).".{$extension}";
+        if (! $zip->addFile($path, $mediaPath)) {
+            throw new RuntimeException('Gagal menambahkan gambar tanda tangan ke dokumen Word.');
+        }
+
+        $relationshipId = $this->addSignatureRelationship($zip, $mediaPath);
+        $this->ensureImageContentType($zip, $extension);
+
+        $maxWidth = (int) round(1.5 * 914400);
+        $maxHeight = (int) round(0.7 * 914400);
+        $scale = min(
+            1,
+            $maxWidth / $imageInfo[0],
+            $maxHeight / $imageInfo[1],
+        );
+
+        return [
+            'id' => $relationshipId,
+            'width' => (int) round($imageInfo[0] * $scale),
+            'height' => (int) round($imageInfo[1] * $scale),
+        ];
+    }
+
+    protected function addSignatureRelationship(ZipArchive $zip, string $mediaPath): string
+    {
+        $path = 'word/_rels/document.xml.rels';
+        $xml = $zip->getFromName($path);
+        $relationships = new DOMDocument('1.0', 'UTF-8');
+        $relationships->preserveWhiteSpace = false;
+        $relationships->formatOutput = false;
+        $namespace = 'http://schemas.openxmlformats.org/package/2006/relationships';
+
+        if ($xml === false) {
+            $root = $relationships->createElementNS($namespace, 'Relationships');
+            $relationships->appendChild($root);
+        } elseif (! $relationships->loadXML($xml, LIBXML_NONET)) {
+            throw new RuntimeException('Relasi dokumen Word tidak dapat dibaca.');
+        } else {
+            $root = $relationships->documentElement;
+        }
+
+        $existingIds = [];
+        foreach ($relationships->getElementsByTagNameNS($namespace, 'Relationship') as $relationship) {
+            $existingIds[] = $relationship->getAttribute('Id');
+        }
+        $id = 'rIdWkmailSignature';
+        $suffix = 1;
+        while (in_array($id, $existingIds, true)) {
+            $id = 'rIdWkmailSignature'.$suffix++;
+        }
+
+        $relationship = $relationships->createElementNS($namespace, 'Relationship');
+        $relationship->setAttribute('Id', $id);
+        $relationship->setAttribute('Type', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image');
+        $relationship->setAttribute('Target', substr($mediaPath, strlen('word/')));
+        $root->appendChild($relationship);
+
+        if (! $zip->addFromString($path, $relationships->saveXML())) {
+            throw new RuntimeException('Gagal menyimpan relasi gambar tanda tangan pada dokumen Word.');
+        }
+
+        return $id;
+    }
+
+    protected function ensureImageContentType(ZipArchive $zip, string $extension): void
+    {
+        $path = '[Content_Types].xml';
+        $xml = $zip->getFromName($path);
+        if ($xml === false) {
+            throw new RuntimeException('Daftar tipe konten dokumen Word tidak ditemukan.');
+        }
+
+        $contentTypes = new DOMDocument('1.0', 'UTF-8');
+        $contentTypes->preserveWhiteSpace = false;
+        $contentTypes->formatOutput = false;
+        if (! $contentTypes->loadXML($xml, LIBXML_NONET)) {
+            throw new RuntimeException('Daftar tipe konten dokumen Word tidak dapat dibaca.');
+        }
+
+        $namespace = 'http://schemas.openxmlformats.org/package/2006/content-types';
+        foreach ($contentTypes->getElementsByTagNameNS($namespace, 'Default') as $default) {
+            if (strtolower($default->getAttribute('Extension')) === $extension) {
+                return;
+            }
+        }
+
+        $default = $contentTypes->createElementNS($namespace, 'Default');
+        $default->setAttribute('Extension', $extension);
+        $default->setAttribute('ContentType', $extension === 'png' ? 'image/png' : 'image/jpeg');
+        $contentTypes->documentElement->appendChild($default);
+
+        if (! $zip->addFromString($path, $contentTypes->saveXML())) {
+            throw new RuntimeException('Gagal mendaftarkan tipe gambar tanda tangan pada dokumen Word.');
+        }
+    }
+
+    /**
+     * @param  array{id: string, width: int, height: int}  $image
+     */
+    protected function buildSignatureImageParagraphXml(array $image): string
+    {
+        $id = htmlspecialchars($image['id'], ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        $width = $image['width'];
+        $height = $image['height'];
+
+        return '<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:drawing>'
+            .'<wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+            .'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+            .'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" '
+            .'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+            .'distT="0" distB="0" distL="0" distR="0">'
+            .'<wp:extent cx="'.$width.'" cy="'.$height.'"/>'
+            .'<wp:docPr id="9001" name="Tanda tangan pengirim"/>'
+            .'<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+            .'<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+            .'<pic:pic><pic:nvPicPr><pic:cNvPr id="9001" name="Tanda tangan pengirim"/><pic:cNvPicPr/></pic:nvPicPr>'
+            .'<pic:blipFill><a:blip r:embed="'.$id.'"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+            .'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'.$width.'" cy="'.$height.'"/></a:xfrm>'
+            .'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
+            .'</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
     }
 }

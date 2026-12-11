@@ -43,6 +43,33 @@
             </form>
         </div>
 
+        @if($user->isPengirimInternal())
+            <div class="card">
+                <div class="card-header">
+                    <h2 class="card-title">Tanda Tangan Surat</h2>
+                </div>
+                <form method="POST" action="{{ route('profil.signature.update') }}" enctype="multipart/form-data" class="card-body space-y-4">
+                    @csrf
+                    @method('PUT')
+                    <p class="text-xs text-slate-600">
+                        Unggah PNG atau JPG (maks. 2 MB). Gambar ini akan disimpan sebagai salinan pada surat saat dikirim dan digunakan di pratinjau, Word, serta cetak.
+                    </p>
+                    @if($user->path_tanda_tangan)
+                        <div class="rounded-lg border border-slate-200 bg-white p-3">
+                            <img src="{{ route('profil.signature.show') }}" alt="Tanda tangan profil"
+                                 class="max-h-20 max-w-48 object-contain">
+                        </div>
+                    @endif
+                    <div>
+                        <label class="form-label">Pilih File Tanda Tangan</label>
+                        <input type="file" name="tanda_tangan" accept=".png,.jpg,.jpeg,image/png,image/jpeg" required
+                               class="block w-full rounded-lg border border-slate-300 bg-slate-50 p-1.5 text-xs text-slate-700 file:mr-2.5 file:rounded-md file:border-0 file:bg-brand-600 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-brand-700">
+                    </div>
+                    <button type="submit" class="btn-primary">Simpan Tanda Tangan</button>
+                </form>
+            </div>
+        @endif
+
         <div class="card">
             <div class="card-header">
                 <h2 class="card-title">Ubah Password</h2>

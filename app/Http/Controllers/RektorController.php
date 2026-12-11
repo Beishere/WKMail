@@ -22,7 +22,7 @@ class RektorController extends Controller
     {
         $tab = $request->get('tab', 'menunggu');
 
-        $surat = Surat::with('pengirim.unit', 'bidang', 'unitSaran')
+        $surat = Surat::with('pengirim.unit', 'bidang')
             ->when($tab === 'menunggu', fn ($q) => $q->whereIn('status_terkini', [Surat::DIVALIDASI, Surat::DIBACA]))
             ->when($tab === 'didisposisi', fn ($q) => $q->whereIn('status_terkini', [Surat::DIDISPOSISI, Surat::DIPROSES, Surat::PENDING]))
             ->when($tab === 'selesai', fn ($q) => $q->whereIn('status_terkini', [Surat::SELESAI, Surat::DIARSIPKAN]))

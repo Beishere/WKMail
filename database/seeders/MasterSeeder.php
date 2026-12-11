@@ -23,7 +23,7 @@ class MasterSeeder extends Seeder
             [Role::REKTOR, 'Rektor UKWK', 'Pimpinan Tertinggi Universitas Katolik Widya Karya (Periode 2024–2028) pemberi disposisi kepada Wakil Rektor.'],
             [Role::WAKIL_REKTOR, 'Wakil Rektor UKWK', 'Pimpinan Koordinasi Bidang (Akademik, Administrasi Umum & Keuangan, Kemahasiswaan & Alumni) yang meneruskan disposisi ke Biro & Unit Pendukung.'],
             [Role::UNIT_TEKNIS, 'Biro & Unit Pendukung', 'Pelaksana teknis UKWK (BAA, BAU, BKA, LPPM, LPM, PUSTIK) yang menindaklanjuti disposisi dan mengunggah bukti penyelesaian.'],
-            [Role::PENGIRIM, 'Pengirim Surat', 'Yayasan PTK Adisucipto, Fakultas (FEB, FT, FH, FP), Prodi, HMJ, Ikatan Alumni, dan Mitra Kerjasama.'],
+            [Role::PENGIRIM, 'Pengirim Surat', 'Yayasan PTK Adisucipto, Fakultas (FEB, FT, FH, FP), Prodi, dan HMJ. Surat dari mitra eksternal dicatat oleh Admin Rektorat.'],
         ])->mapWithKeys(fn ($r) => [$r[0] => Role::create(['kode_role' => $r[0], 'nama_role' => $r[1], 'deskripsi' => $r[2]])]);
 
         // ------------------------------------------------------------ UNIT (Sesuai Struktur Organisasi widyakarya.ac.id)
@@ -42,27 +42,42 @@ class MasterSeeder extends Seeder
         $fh = Unit::create(['nama_unit' => 'Fakultas Hukum (FH)', 'jenis_unit' => 'fakultas']);
         $fp = Unit::create(['nama_unit' => 'Fakultas Pertanian (FP)', 'jenis_unit' => 'fakultas']);
         $hmjSi = Unit::create(['nama_unit' => 'HMJ Sistem Informasi eCommerce', 'jenis_unit' => 'hmj', 'id_induk' => $ft->id_unit]);
-        $alumni = Unit::create(['nama_unit' => 'Ikatan Alumni UKWK (IKA UKWK)', 'jenis_unit' => 'alumni']);
         $yayasan = Unit::create(['nama_unit' => 'Yayasan PTK Adisucipto Malang', 'jenis_unit' => 'yayasan']);
-        $eksternal = Unit::create(['nama_unit' => 'Mitra Kerjasama Institusi & Industri', 'jenis_unit' => 'eksternal']);
-
         // ------------------------------------------------------------ KODE SUMBER
         KategoriSumber::insert([
             ['kode_sumber' => 'A', 'nama_kategori' => 'Yayasan PTK Adisucipto', 'keterangan' => 'Surat berasal dari Yayasan Perguruan Tinggi Katolik Adisucipto Malang', 'created_at' => now(), 'updated_at' => now()],
-            ['kode_sumber' => 'B', 'nama_kategori' => 'Internal UKWK', 'keterangan' => 'Fakultas (FEB, FT, FH, FP), Biro, Lembaga, HMJ, & Ikatan Alumni UKWK', 'created_at' => now(), 'updated_at' => now()],
+            ['kode_sumber' => 'B', 'nama_kategori' => 'Internal UKWK', 'keterangan' => 'Fakultas (FEB, FT, FH, FP), Biro, Lembaga, & HMJ', 'created_at' => now(), 'updated_at' => now()],
             ['kode_sumber' => 'C', 'nama_kategori' => 'Mitra & Eksternal', 'keterangan' => 'Surat berasal dari mitra kerjasama nasional/internasional, instansi, & pihak luar', 'created_at' => now(), 'updated_at' => now()],
         ]);
 
         // ------------------------------------------------------------ KODE BIDANG
         foreach ([
-            ['B', 'Urusan Keuangan & Anggaran', null, $wr2],
-            ['C', 'Urusan Kepegawaian & SDM', null, $wr2],
-            ['D', 'Urusan Perlengkapan & Sarpras', null, $wr2],
-            ['G', 'Kerjasama Nasional & Internasional', null, $wr1],
-            ['Q', 'Akademik, Penelitian & Penjaminan Mutu', null, $wr1],
-            ['K', 'Kemahasiswaan & Alumni (BKA)', 'Kode surat bidang kemahasiswaan, beasiswa, organisasi mahasiswa, dan alumni.', $wr3],
+            ['A', 'Perencanaan', null, null],
+            ['B', 'Keuangan', null, $wr2],
+            ['C', 'Kepegawaian', null, $wr2],
+            ['D', 'Perlengkapan', null, $wr2],
+            ['E', 'Organisasi', null, null],
+            ['F', 'Ketatausahaan', null, null],
+            ['G', 'Kerjasama', null, $wr1],
+            ['H', 'Hukum dan Humas', null, null],
+            ['I', 'Pendidikan', null, null],
+            ['K', 'Kebudayaan', null, null],
+            ['L', 'Pendidikan Masyarakat', null, null],
+            ['M', 'Kurikulum', null, null],
+            ['N', 'Penelitian/Pengembangan', null, null],
+            ['O', 'Kemahasiswaan', 'Kode untuk urusan kemahasiswaan.', $wr3],
+            ['P', 'Pengabdian Pada Masyarakat', null, null],
+            ['Q', 'Akademik', null, $wr1],
+            ['R', 'Prasarana dan Sarana', null, $wr2],
+            ['S', 'Pengawasan', null, null],
+            ['T', 'Lain-lain', null, null],
+            ['U', 'Senat Universitas', null, null],
+            ['V', 'Pemasaran dan Promosi', null, null],
         ] as [$kode, $nama, $ket, $wr]) {
-            KodeBidang::create(['kode_bidang' => $kode, 'nama_bidang' => $nama, 'keterangan' => $ket, 'id_unit_wr' => $wr->id_unit]);
+            KodeBidang::updateOrCreate(
+                ['kode_bidang' => $kode],
+                ['nama_bidang' => $nama, 'keterangan' => $ket, 'id_unit_wr' => $wr?->id_unit]
+            );
         }
 
         // ------------------------------------------------------------ TEMPLATE SURAT
@@ -85,7 +100,7 @@ class MasterSeeder extends Seeder
             TemplateSurat::create([
                 'nama_template' => $nama,
                 'perihal_default' => $perihal,
-                'isi_template' => "Nomor   : -\nTanggal : {tanggal}\nPerihal : {perihal}\n\n" . $pembuka . "\n" . $isi . $penutup,
+                'isi_template' => "Nomor   : [Isi nomor surat]\nTanggal : {tanggal}\nPerihal : {perihal}\n\n" . $pembuka . "\n" . $isi . $penutup,
                 'path_kop' => 'public/kop-ukwk.jpeg',
                 'nama_file_template' => 'Kop-Surat-UKWK.docx',
                 'path_file_template' => 'public/kop-ukwk.docx',
@@ -94,25 +109,23 @@ class MasterSeeder extends Seeder
 
         // ------------------------------------------------------------ AKUN UJI (khusus demo/pengembangan)
         $akun = [
-            ['admin@wkmail.ac.id', 'admin123', 'Sekretariat Rektorat UKWK', '198801012015042001', Role::ADMIN, $rektorat],
-            ['rektor@wkmail.ac.id', 'rektor123', 'Prof. Dr. Ir. Kukuk Yudiono, M.S.', '196505101990031001', Role::REKTOR, $rektorat],
-            ['wr1@wkmail.ac.id', 'wr1123', 'Harsa Dhani, S.T., M.T., Ph.D.', '197002021995031002', Role::WAKIL_REKTOR, $wr1],
-            ['wr2@wkmail.ac.id', 'wr2123', 'Galuh Budi Astuti, S.E., M.M.', '197103031996032001', Role::WAKIL_REKTOR, $wr2],
-            ['wr3@wkmail.ac.id', 'wr3123', 'Dr. Celina Tri Siwi, S.H., M.Hum.', '197204041997031003', Role::WAKIL_REKTOR, $wr3],
-            ['baa@wkmail.ac.id', 'baa123', 'Kepala Biro Administrasi Akademik (BAA)', '198505052010042002', Role::UNIT_TEKNIS, $baa],
-            ['bau@wkmail.ac.id', 'bau123', 'Kepala Biro Administrasi dan Umum (BAU)', '198606062011041001', Role::UNIT_TEKNIS, $bau],
-            ['bka@wkmail.ac.id', 'bka123', 'Kepala Biro Kemahasiswaan & Alumni (BKA)', '199007072015041002', Role::UNIT_TEKNIS, $bka],
-            ['lppm@wkmail.ac.id', 'lppm123', 'Ketua LPPM UKWK', '198304122009041001', Role::UNIT_TEKNIS, $lppm],
-            ['lpm@wkmail.ac.id', 'lpm123', 'Ketua LPM UKWK', '198408192010042003', Role::UNIT_TEKNIS, $lpm],
-            ['pustik@wkmail.ac.id', 'pustik123', 'Kepala PUSTIK UKWK', '198911032014041002', Role::UNIT_TEKNIS, $pustik],
-            ['yayasan@wkmail.ac.id', 'yayasan123', 'Budi Santoso Djadja, S.H., M.M. (Yayasan PTK Adisucipto)', null, Role::PENGIRIM, $yayasan],
-            ['feb@wkmail.ac.id', 'feb123', 'Dekan Fakultas Ekonomi dan Bisnis (FEB)', null, Role::PENGIRIM, $feb],
-            ['teknik@wkmail.ac.id', 'teknik123', 'Dekan Fakultas Teknik (FT)', null, Role::PENGIRIM, $ft],
-            ['fh@wkmail.ac.id', 'fh123', 'Dr. Diah Imaningrum Susanti, S.H., M.Hum. (Dekan FH)', null, Role::PENGIRIM, $fh],
-            ['pertanian@wkmail.ac.id', 'pertanian123', 'Dekan Fakultas Pertanian (FP)', null, Role::PENGIRIM, $fp],
-            ['hmjsi@wkmail.ac.id', 'hmjsi123', 'Ketua HMJ Sistem Informasi eCommerce', null, Role::PENGIRIM, $hmjSi],
-            ['alumni@wkmail.ac.id', 'alumni123', 'Pengurus Ikatan Alumni UKWK', null, Role::PENGIRIM, $alumni],
-            ['mitra@wkmail.ac.id', 'mitra123', 'Mitra Kerjasama Nasional & Internasional', null, Role::PENGIRIM, $eksternal],
+            ['admin@widyakarya.ac.id', 'password', 'Sekretariat Rektorat UKWK', '198801012015042001', Role::ADMIN, $rektorat],
+            ['rektor@widyakarya.ac.id', 'password', 'Prof. Dr. Ir. Kukuk Yudiono, M.S.', '196505101990031001', Role::REKTOR, $rektorat],
+            ['wr1ukwk@widyakarya.ac.id', 'password', 'Harsa Dhani, S.T., M.T., Ph.D.', '197002021995031002', Role::WAKIL_REKTOR, $wr1],
+            ['wr2ukwk@widyakarya.ac.id', 'password', 'Galuh Budi Astuti, S.E., M.M.', '197103031996032001', Role::WAKIL_REKTOR, $wr2],
+            ['wr3ukwk@widyakarya.ac.id', 'password', 'Dr. Celina Tri Siwi, S.H., M.Hum.', '197204041997031003', Role::WAKIL_REKTOR, $wr3],
+            ['baa@widyakarya.ac.id', 'password', 'Kepala Biro Administrasi Akademik (BAA)', '198505052010042002', Role::UNIT_TEKNIS, $baa],
+            ['bau@widyakarya.ac.id', 'password', 'Kepala Biro Administrasi dan Umum (BAU)', '198606062011041001', Role::UNIT_TEKNIS, $bau],
+            ['bka@widyakarya.ac.id', 'password', 'Kepala Biro Kemahasiswaan & Alumni (BKA)', '199007072015041002', Role::UNIT_TEKNIS, $bka],
+            ['lppm@widyakarya.ac.id', 'password', 'Ketua LPPM UKWK', '198304122009041001', Role::UNIT_TEKNIS, $lppm],
+            ['lpm@widyakarya.ac.id', 'password', 'Ketua LPM UKWK', '198408192010042003', Role::UNIT_TEKNIS, $lpm],
+            ['pustik@widyakarya.ac.id', 'password', 'Kepala PUSTIK UKWK', '198911032014041002', Role::UNIT_TEKNIS, $pustik],
+            ['yayasan@widyakarya.ac.id', 'password', 'Budi Santoso Djadja, S.H., M.M. (Yayasan PTK Adisucipto)', null, Role::PENGIRIM, $yayasan],
+            ['feb@widyakarya.ac.id', 'password', 'Dekan Fakultas Ekonomi dan Bisnis (FEB)', null, Role::PENGIRIM, $feb],
+            ['teknik@widyakarya.ac.id', 'password', 'Dekan Fakultas Teknik (FT)', null, Role::PENGIRIM, $ft],
+            ['fh@widyakarya.ac.id', 'password', 'Dr. Diah Imaningrum Susanti, S.H., M.Hum. (Dekan FH)', null, Role::PENGIRIM, $fh],
+            ['pertanian@widyakarya.ac.id', 'password', 'Dekan Fakultas Pertanian (FP)', null, Role::PENGIRIM, $fp],
+            ['hmjsi@widyakarya.ac.id', 'password', 'Ketua HMJ Sistem Informasi eCommerce', null, Role::PENGIRIM, $hmjSi],
         ];
 
         foreach ($akun as [$email, $password, $nama, $nip, $role, $unit]) {

@@ -34,12 +34,13 @@ class LaporanController extends Controller
         return response()->streamDownload(function () use ($d) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF"); // BOM agar terbaca benar di Excel
-            fputcsv($out, ['No', 'Nomor Surat', 'Tanggal Surat', 'Perihal', 'Pengirim', 'Unit Pengirim', 'Sifat',
-                'Kode Sumber', 'Kode Bidang', 'Status', 'Tanggal Masuk Sistem'], ';');
+            fputcsv($out, ['No', 'Nomor Surat', 'Nomor Agenda', 'Tautan Dokumen', 'Tanggal Surat', 'Perihal',
+                'Pengirim', 'Unit Pengirim', 'Sifat', 'Kode Sumber', 'Kode Bidang', 'Status', 'Tanggal Masuk Sistem'], ';');
             foreach ($d['surat'] as $i => $s) {
                 fputcsv($out, [
-                    $i + 1, $s->nomor_surat, $s->tanggal_surat?->format('d/m/Y'), $s->perihal, $s->pengirim?->nama,
-                    $s->pengirim?->unit?->nama_unit, $s->sifat_surat, $s->kode_sumber, $s->kode_bidang,
+                    $i + 1, $s->nomor_surat, $s->nomor_agenda ? $s->nomor_agenda.'/'.$s->tahun_agenda : '',
+                    $s->tautan_dokumen, $s->tanggal_surat?->format('d/m/Y'), $s->perihal, $s->nama_pengirim_tampilan,
+                    $s->unit_pengirim_tampilan, $s->sifat_surat, $s->kode_sumber, $s->kode_bidang,
                     $s->status_terkini, $s->created_at?->format('d/m/Y H:i'),
                 ], ';');
             }

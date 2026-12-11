@@ -2,12 +2,18 @@
     /** @var \App\Models\Pengguna $user */
     $user = auth()->user();
     $defaultSumber = old('kode_sumber', $surat->kode_sumber ?? $surat->pengirim?->unit?->kode_sumber_default ?? 'B');
-    $bidangWrMap = $bidang->pluck('id_unit_wr', 'kode_bidang');
+    $milikPengirim = $user->isPengirimInternal()
+        && $surat->id_pengirim === $user->id_pengguna
+        && in_array($surat->status_terkini, [\App\Models\Surat::TERKIRIM, \App\Models\Surat::PERLU_REVISI], true);
+    $bisaEdit = $milikPengirim;
+    $bisaHapus = $milikPengirim
+        && $surat->status_terkini === \App\Models\Surat::TERKIRIM
+        && ! $surat->riwayat->contains('status', \App\Models\Surat::PERLU_REVISI);
 @endphp
 
 @extends('layouts.app', [
     'title' => 'Detail & Disposisi Surat',
-    'subtitle' => $surat->nomor_surat . ' — ' . $surat->perihal,
+    'subtitle' => ($surat->nomor_surat ?: 'Nomor surat belum dicatat') . ' — ' . $surat->perihal,
 ])
 
 @section('content')
@@ -19,10 +25,14 @@
     @if($surat->status_terkini === \App\Models\Surat::PERLU_REVISI)
         <div class="mb-2.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs text-rose-900">
             <div>
-                <span class="font-bold">Surat Dikembalikan untuk Revisi:</span> {{ $surat->catatan_admin }}
+                <span class="font-bold">
+                    {{ $surat->nama_pengirim_eksternal ? 'Surat Eksternal Perlu Perbaikan Admin:' : 'Surat Dikembalikan untuk Revisi:' }}
+                </span> {{ $surat->catatan_admin }}
             </div>
-            @if($user->id_pengguna === $surat->id_pengirim)
+            @if($user->isPengirimInternal() && $user->id_pengguna === $surat->id_pengirim)
                 <a href="{{ route('surat.edit', $surat) }}" class="btn-danger btn-sm">Revisi & Kirim Ulang</a>
+            @elseif($user->isAdmin() && $surat->nama_pengirim_eksternal)
+                <a href="{{ route('surat.eksternal.edit', $surat) }}" class="btn-danger btn-sm">Perbaiki & Kirim Ulang</a>
             @endif
         </div>
     @endif
@@ -34,7 +44,10 @@
                 <div class="card-header flex-col items-stretch">
                     <div class="w-full min-w-0">
                         <div class="flex flex-wrap items-center gap-2">
-                            <span class="font-mono text-xs text-slate-500">{{ $surat->nomor_surat }}</span>
+                            <span class="font-mono text-xs text-slate-500">{{ $surat->nomor_surat ?: 'Nomor surat belum dicatat' }}</span>
+                            @if($surat->nomor_agenda)
+                                <span class="font-mono text-xs font-semibold text-brand-700">Agenda {{ $surat->nomor_agenda }}/{{ $surat->tahun_agenda }}</span>
+                            @endif
                             <x-status-badge :status="$surat->status_terkini" />
                         </div>
                         <h2 class="mt-0.5 text-sm sm:text-base font-bold text-slate-900 leading-snug break-words">{{ $surat->perihal }}</h2>
@@ -48,20 +61,28 @@
                                     :class="tabLeft === 'disposisi' ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500'"
                                     class="rounded-md px-2.5 py-1">Rantai Disposisi ({{ $pohonDisposisi->count() }})</button>
                         </div>
-                        @if($user->isAdmin() || $user->isRektor() || $user->id_pengguna === $surat->id_pengirim)
-                            <a href="{{ route('surat.edit', $surat) }}" class="btn-secondary btn-sm">Edit / Revisi</a>
-                            <form method="POST" action="{{ route('surat.destroy', $surat) }}" onsubmit="return confirm('Hapus surat ini beserta seluruh riwayat dan lampirannya?')">
+                        @if($bisaEdit && $surat->status_terkini === \App\Models\Surat::TERKIRIM)
+                            <a href="{{ route('surat.edit', $surat) }}" class="btn-secondary btn-sm">Edit Pengajuan</a>
+                        @endif
+                        @if($bisaHapus)
+                            <form method="POST" action="{{ route('surat.destroy', $surat) }}"
+                                  onsubmit="return confirm('Hapus permanen pengajuan awal ini beserta riwayat dan notifikasi WKMail? Dokumen di Google Drive tidak akan dihapus.')">
                                 @csrf
                                 @method('DELETE')
-                                <button type="submit" class="btn-danger btn-sm">Hapus</button>
+                                <button type="submit" class="btn-danger btn-sm">Hapus Pengajuan</button>
                             </form>
                         @endif
-                        <a href="{{ route('surat.word', $surat) }}" class="btn-secondary btn-sm text-brand-700 border-brand-200 bg-brand-50/50 hover:bg-brand-100/70" title="Unduh & edit surat ini di Microsoft Word (.docx) lengkap dengan Kop Surat UKWK">
-                            ↓ Word (.docx)
-                        </a>
-                        <button type="button" onclick="window.print()" class="btn-secondary btn-sm">
-                            Cetak
-                        </button>
+                        @if($surat->tautan_dokumen)
+                            <a href="{{ $surat->tautan_dokumen }}" target="_blank" rel="noopener noreferrer"
+                               class="btn-primary btn-sm">Buka surat di Drive untuk dicetak ↗</a>
+                        @else
+                            <a href="{{ route('surat.word', $surat) }}" class="btn-secondary btn-sm text-brand-700 border-brand-200 bg-brand-50/50 hover:bg-brand-100/70" title="Unduh & edit surat ini di Microsoft Word (.docx) lengkap dengan Kop Surat UKWK">
+                                ↓ Word (.docx)
+                            </a>
+                            <button type="button" onclick="window.print()" class="btn-secondary btn-sm">
+                                Cetak
+                            </button>
+                        @endif
                     </div>
                 </div>
 
@@ -70,14 +91,20 @@
                     <dl class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
                         <div class="rounded-lg bg-slate-50 p-2.5">
                             <dt class="text-[11px] font-medium text-slate-400">Pengirim Surat</dt>
-                            <dd class="mt-0.5 font-semibold text-slate-800 leading-snug break-words">{{ $surat->pengirim?->nama }}</dd>
-                            <dd class="text-slate-500 leading-snug break-words">{{ $surat->pengirim?->unit?->nama_unit ?? '-' }}</dd>
+                            <dd class="mt-0.5 font-semibold text-slate-800 leading-snug break-words">{{ $surat->nama_pengirim_tampilan }}</dd>
+                            <dd class="text-slate-500 leading-snug break-words">{{ $surat->unit_pengirim_tampilan ?? '-' }}</dd>
                         </div>
                         <div class="rounded-lg bg-slate-50 p-2.5">
                             <dt class="text-[11px] font-medium text-slate-400">Tgl Surat / Validasi Rektorat</dt>
                             <dd class="mt-0.5 font-semibold text-slate-800">{{ $surat->tanggal_surat?->format('d/m/Y') }}</dd>
                             <dd class="text-slate-500 leading-snug">
                                 Diterima: {{ $surat->tanggal_diterima ? $surat->tanggal_diterima->format('d/m/Y H:i') : 'Menunggu validasi' }}
+                            </dd>
+                        </div>
+                        <div class="rounded-lg bg-slate-50 p-2.5">
+                            <dt class="text-[11px] font-medium text-slate-400">Nomor Agenda</dt>
+                            <dd class="mt-0.5 font-mono font-semibold text-slate-800">
+                                {{ $surat->nomor_agenda ? $surat->nomor_agenda.'/'.$surat->tahun_agenda : 'Belum diterbitkan' }}
                             </dd>
                         </div>
                         <div class="rounded-lg bg-slate-50 p-2.5">
@@ -99,9 +126,6 @@
                                     <span class="text-slate-400">Belum diklasifikasi</span>
                                 @endif
                             </dd>
-                            @if($surat->unitSaran)
-                                <dd class="mt-0.5 text-brand-600 font-medium leading-snug">→ {{ $surat->unitSaran->nama_unit }}</dd>
-                            @endif
                         </div>
                     </dl>
 
@@ -111,9 +135,21 @@
                         </div>
                     @endif
 
+                    @if($surat->tautan_dokumen)
+                        <div class="rounded-xl border border-brand-200 bg-brand-50/50 p-4">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-brand-800">Dokumen Surat di Google Drive</h3>
+                            <p class="mt-1 text-xs leading-relaxed text-slate-600">
+                                Surat asli dibuat di perangkat pengirim dan disimpan melalui tautan berikut. Buka dokumen dengan akun kampus yang berizin, lalu gunakan perintah Cetak di Drive. Login WKMail tidak mengatur izin Drive.
+                            </p>
+                            <a href="{{ $surat->tautan_dokumen }}" target="_blank" rel="noopener noreferrer"
+                               class="btn-primary btn-sm mt-3 inline-flex">Buka Dokumen ↗</a>
+                        </div>
+                    @else
                     <div>
                         <div class="mb-1 flex items-center justify-between gap-2">
-                            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Pratinjau Dokumen Surat</span>
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                {{ $surat->nama_pengirim_eksternal ? 'Pratinjau Isi Word' : 'Pratinjau Dokumen Surat' }}
+                            </span>
                             <a href="{{ route('surat.word', $surat) }}" class="text-[11px] font-semibold text-brand-600 hover:underline">
                                 ↓ Buka & Edit di Microsoft Word (.docx)
                             </a>
@@ -123,14 +159,57 @@
                                 <img src="{{ $surat->template?->path_kop ? route('template.kop', $surat->template) : asset('kop-ukwk.jpeg') }}"
                                      alt="Kop Surat UKWK" class="mx-auto max-h-20 w-full object-contain">
                             </div>
-                            <div class="font-mono text-xs whitespace-pre-wrap leading-relaxed text-slate-800">{{ $surat->isi_surat ?: 'Tidak ada isi teks surat (lihat berkas lampiran).' }}</div>
+                            <div class="mb-3 font-serif text-xs leading-relaxed text-slate-800"
+                                 style="display:grid;grid-template-columns:4.5rem minmax(0,1fr);column-gap:.5rem;row-gap:.125rem">
+                                <span>Nomor</span>
+                                <span style="min-width:0;overflow-wrap:anywhere">: {{ $surat->nomor_surat ?: 'Belum dicatat' }}</span>
+                                <span>Tanggal</span>
+                                <span>: {{ $surat->tanggal_surat?->translatedFormat('d F Y') ?? '-' }}</span>
+                                <span>Perihal</span>
+                                <span style="min-width:0;overflow-wrap:anywhere">: {{ $surat->perihal }}</span>
+                            </div>
+                            @if($surat->nama_pengirim_eksternal)
+                                <div class="space-y-3 font-mono text-xs whitespace-pre-wrap leading-relaxed text-slate-800">
+                                    <div>
+                                        <p class="mb-1 font-sans font-bold text-slate-500">Ringkasan Admin</p>
+                                        {{ $surat->isi_surat ?: 'Tidak ada ringkasan.' }}
+                                    </div>
+                                    <div class="border-t border-slate-200 pt-2">
+                                        <p class="mb-1 font-sans font-bold text-slate-500">Isi Surat Asli (hasil ekstraksi PDF/OCR)</p>
+                                        {{ $surat->isi_surat_eksternal ?: 'Teks PDF belum tersedia.' }}
+                                    </div>
+                                </div>
+                            @else
+                                <div class="font-serif text-xs leading-relaxed text-slate-800">
+                                    <div class="whitespace-pre-wrap text-justify break-words">{{ $isiCetak ?: 'Tidak ada isi teks surat (lihat berkas lampiran).' }}</div>
+                                    @if($penutupCetak['closing'] || $penutupCetak['signer'] || $surat->path_tanda_tangan)
+                                        <div class="mt-4 ml-auto max-w-[16rem] whitespace-pre-line text-right">
+                                            @foreach($penutupCetak['closing'] as $line)
+                                                <p>{{ $line }}</p>
+                                            @endforeach
+                                            @if($surat->path_tanda_tangan)
+                                                <img src="{{ route('surat.signature', $surat) }}" alt="Tanda tangan pengirim"
+                                                     class="ml-auto my-1 block max-h-14 max-w-36 object-contain">
+                                            @elseif($penutupCetak['signer'])
+                                                <div class="h-8"></div>
+                                            @endif
+                                            @foreach($penutupCetak['signer'] as $line)
+                                                <p>{{ $line }}</p>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                </div>
+                            @endif
                         </div>
                     </div>
+                    @endif
 
                     <!-- Lampiran Pengirim & Bukti Penyelesaian -->
                     <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <div>
-                            <h3 class="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Lampiran Surat ({{ $surat->lampiran->count() }})</h3>
+                            <h3 class="mb-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                {{ $surat->nama_pengirim_eksternal ? 'Surat Asli Eksternal (PDF)' : 'Lampiran Surat' }} ({{ $surat->lampiran->count() }})
+                            </h3>
                             @if($surat->lampiran->isNotEmpty())
                                 <div class="space-y-1">
                                     @foreach($surat->lampiran as $lamp)
@@ -143,6 +222,18 @@
                                 </div>
                             @else
                                 <p class="text-[11px] text-slate-400">Tidak ada berkas lampiran.</p>
+                            @endif
+                            @if($surat->lampiranDiganti->isNotEmpty())
+                                <div class="mt-2 border-t border-slate-200 pt-2">
+                                    <h4 class="mb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Riwayat PDF yang Diganti</h4>
+                                    <div class="space-y-1">
+                                        @foreach($surat->lampiranDiganti as $file)
+                                            <a href="{{ route('lampiran.unduh', $file) }}" class="block text-[11px] text-slate-500 hover:text-brand-600">
+                                                {{ $file->nama_file }} <span class="text-slate-400">({{ $file->diganti_pada?->format('d/m/Y H:i') }})</span>
+                                            </a>
+                                        @endforeach
+                                    </div>
+                                </div>
                             @endif
                         </div>
 
@@ -205,7 +296,7 @@
                                                 <x-status-badge :status="$sub->status" />
                                             </div>
                                             <p class="mt-0.5 text-xs text-slate-700">
-                                                <span class="font-semibold">Instruksi WR:</span> {{ $sub->instruksi }}
+                                                <span class="font-semibold">Instruksi {{ $sub->pemberi?->isAdmin() ? 'Admin Rektorat' : 'WR' }}:</span> {{ $sub->instruksi }}
                                                 @if($sub->catatan)
                                                     <span class="text-slate-500"> ({{ $sub->catatan }})</span>
                                                 @endif
@@ -236,17 +327,7 @@
             {{-- ============================================================ 1. PANEL ADMIN REKTORAT --}}
             @if($user->isAdmin() && $surat->status_terkini === \App\Models\Surat::TERKIRIM)
                 <div class="card border-2 border-brand-500/30"
-                     x-data="{
-                        mode: 'validasi',
-                        bidangWr: @js($bidangWrMap),
-                        saranWr: '{{ old('id_unit_saran', $surat->id_unit_saran) }}',
-                        pilihBidang(e) {
-                            const kode = e.target.value;
-                            if (this.bidangWr[kode]) {
-                                this.saranWr = String(this.bidangWr[kode]);
-                            }
-                        }
-                     }">
+                     x-data="{ mode: 'validasi' }">
                     <div class="card-header bg-brand-50/60">
                         <div>
                             <span class="text-[11px] font-bold uppercase tracking-wider text-brand-700">Filter Utama Rektorat</span>
@@ -258,27 +339,43 @@
                                     class="rounded-md px-2.5 py-1 font-semibold">Validasi</button>
                             <button type="button" @click="mode = 'tolak'"
                                     :class="mode === 'tolak' ? 'bg-rose-600 text-white' : 'text-slate-600'"
-                                    class="rounded-md px-2.5 py-1 font-semibold">Minta Revisi</button>
+                                    class="rounded-md px-2.5 py-1 font-semibold">
+                                {{ $surat->nama_pengirim_eksternal ? 'Minta Perbaikan' : 'Minta Revisi' }}
+                            </button>
                         </div>
                     </div>
 
                     <!-- Form Validasi & Klasifikasi -->
                     <form x-show="mode === 'validasi'" method="POST" action="{{ route('verifikasi.validasi', $surat) }}" class="card-body space-y-4">
                         @csrf
+                        @if(! $surat->nomor_surat)
+                            <div>
+                                <label for="nomor_surat" class="form-label">Nomor Surat <span class="text-rose-600">*</span></label>
+                                <input id="nomor_surat" name="nomor_surat" required maxlength="100"
+                                       value="{{ old('nomor_surat') }}" class="form-input">
+                                @error('nomor_surat') <p class="mt-1 text-xs text-rose-700">{{ $message }}</p> @enderror
+                                <p class="mt-1 text-[11px] text-slate-500">Isi hanya untuk surat lama yang belum memiliki nomor tercatat.</p>
+                            </div>
+                        @endif
                         <div>
-                            <label class="form-label">Kode Sumber Surat (A / B / C) <span class="text-rose-600">*</span></label>
+                            <label class="form-label">
+                                Kode Sumber Surat ({{ $surat->nama_pengirim_eksternal ? 'A / C' : 'A / B / C' }})
+                                <span class="text-rose-600">*</span>
+                            </label>
                             <select name="kode_sumber" required class="form-input">
                                 @foreach($kategori as $kat)
+                                    @if(! $surat->nama_pengirim_eksternal || in_array($kat->kode_sumber, ['A', 'C'], true))
                                     <option value="{{ $kat->kode_sumber }}" @selected($defaultSumber === $kat->kode_sumber)>
                                         Kode {{ $kat->kode_sumber }} — {{ $kat->nama_kategori }} ({{ $kat->keterangan }})
                                     </option>
+                                    @endif
                                 @endforeach
                             </select>
                         </div>
 
                         <div>
                             <label class="form-label">Kode Bidang / Departemen <span class="text-rose-600">*</span></label>
-                            <select name="kode_bidang" @change="pilihBidang($event)" required class="form-input">
+                            <select name="kode_bidang" required class="form-input">
                                 <option value="">— Pilih Kode Bidang —</option>
                                 @foreach($bidang as $b)
                                     <option value="{{ $b->kode_bidang }}" @selected(old('kode_bidang') === $b->kode_bidang)>
@@ -286,17 +383,6 @@
                                     </option>
                                 @endforeach
                             </select>
-                        </div>
-
-                        <div>
-                            <label class="form-label">Saran Tujuan Disposisi (Wakil Rektor)</label>
-                            <select name="id_unit_saran" x-model="saranWr" class="form-input">
-                                <option value="">— Pilih Saran Wakil Rektor —</option>
-                                @foreach($unitWr as $uwr)
-                                    <option value="{{ $uwr->id_unit }}">{{ $uwr->nama_unit }}</option>
-                                @endforeach
-                            </select>
-                            <p class="form-hint">Otomatis disarankan sesuai kode bidang untuk membantu Rektor.</p>
                         </div>
 
                         <div>
@@ -313,13 +399,16 @@
                     <form x-show="mode === 'tolak'" x-cloak method="POST" action="{{ route('verifikasi.tolak', $surat) }}" class="card-body space-y-4">
                         @csrf
                         <div>
-                            <label class="form-label">Catatan Revisi untuk Pengirim <span class="text-rose-600">*</span></label>
+                            <label class="form-label">
+                                {{ $surat->nama_pengirim_eksternal ? 'Catatan Perbaikan untuk Admin Rektorat' : 'Catatan Revisi untuk Pengirim' }}
+                                <span class="text-rose-600">*</span>
+                            </label>
                             <textarea name="catatan_revisi" rows="3" required
-                                      placeholder="Jelaskan kekurangan surat atau lampiran yang perlu dilengkapi..."
+                                      placeholder="{{ $surat->nama_pengirim_eksternal ? 'Jelaskan bagian data atau PDF yang perlu diperbaiki Admin...' : 'Jelaskan kekurangan surat atau lampiran yang perlu dilengkapi...' }}"
                                       class="form-input">{{ old('catatan_revisi') }}</textarea>
                         </div>
                         <button type="submit" class="btn-danger w-full">
-                            Kembalikan Surat (Perlu Revisi)
+                            {{ $surat->nama_pengirim_eksternal ? 'Kembalikan ke Admin untuk Perbaikan' : 'Kembalikan Surat (Perlu Revisi)' }}
                         </button>
                     </form>
                 </div>
@@ -330,8 +419,8 @@
                 <div class="card border-2 border-brand-500/30" x-data="{ mode: 'disposisi', instruksi: '{{ old('instruksi') }}' }">
                     <div class="card-header bg-brand-50/60">
                         <div>
-                            <span class="text-[11px] font-bold uppercase tracking-wider text-brand-700">Keputusan Pimpinan</span>
-                            <h3 class="card-title">Beri Disposisi Rektor</h3>
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-brand-700">Persetujuan Final Rektor</span>
+                            <h3 class="card-title">Setujui & Beri Disposisi</h3>
                         </div>
                         <div class="flex rounded-lg bg-white p-0.5 ring-1 ring-slate-200 text-xs">
                             <button type="button" @click="mode = 'disposisi'"
@@ -349,17 +438,12 @@
                             <label class="form-label">Pilih Wakil Rektor Tujuan <span class="text-rose-600">*</span></label>
                             <div class="space-y-2">
                                 @foreach($unitWr as $uwr)
-                                    @php $checked = ($surat->id_unit_saran === $uwr->id_unit) || ($surat->bidang?->id_unit_wr === $uwr->id_unit); @endphp
                                     <label class="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer">
                                         <span class="flex items-center gap-2 font-medium text-slate-800">
                                             <input type="checkbox" name="unit_tujuan[]" value="{{ $uwr->id_unit }}"
-                                                   @checked($checked)
                                                    class="rounded border-slate-300 text-brand-600 focus:ring-brand-500">
                                             {{ $uwr->nama_unit }}
                                         </span>
-                                        @if($checked)
-                                            <span class="badge bg-brand-50 text-brand-700 ring-brand-500/20">Disarankan</span>
-                                        @endif
                                     </label>
                                 @endforeach
                             </div>
@@ -391,7 +475,7 @@
                         </div>
 
                         <button type="submit" class="btn-primary w-full">
-                            Kirim Disposisi ke Wakil Rektor
+                            Setujui & Kirim Disposisi ke Wakil Rektor
                         </button>
                     </form>
 
@@ -430,6 +514,52 @@
                     </form>
                 </div>
             @endif
+
+            @foreach($disposisiUntukAdmin as $dispItem)
+                <div class="card border-2 border-orange-500/30">
+                    <div class="card-header bg-orange-50/70">
+                        <div>
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-orange-700">Penerusan oleh Admin Rektorat</span>
+                            <h3 class="card-title">Teruskan Disposisi ke Unit Teknis</h3>
+                        </div>
+                    </div>
+                    <form method="POST" action="{{ route('disposisi.teruskan', $dispItem) }}" class="card-body space-y-4">
+                        @csrf
+                        <div class="rounded-lg bg-slate-50 p-3 text-xs">
+                            <p class="font-semibold text-slate-800">Disposisi Rektor ke {{ $dispItem->unitTujuan?->nama_unit }}:</p>
+                            <p class="mt-0.5 text-slate-700">{{ $dispItem->instruksi }}</p>
+                        </div>
+                        <div>
+                            <label class="form-label">Unit Teknis Tujuan <span class="text-rose-600">*</span></label>
+                            <div class="space-y-1.5">
+                                @foreach($unitTeknis as $ut)
+                                    <label class="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer">
+                                        <input type="checkbox" name="unit_tujuan[]" value="{{ $ut->id_unit }}"
+                                               @checked(in_array($ut->id_unit, (array) old('unit_tujuan', [])))
+                                               class="rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+                                        <span class="font-medium text-slate-800">{{ $ut->nama_unit }}</span>
+                                    </label>
+                                @endforeach
+                            </div>
+                        </div>
+                        <div>
+                            <label class="form-label">Instruksi untuk Unit Teknis <span class="text-rose-600">*</span></label>
+                            <textarea name="instruksi" rows="2" required placeholder="Instruksi pelaksanaan teknis..." class="form-input">{{ old('instruksi') }}</textarea>
+                        </div>
+                        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div>
+                                <label class="form-label">Batas Waktu</label>
+                                <input type="date" name="batas_waktu" value="{{ old('batas_waktu', now()->addDays(3)->toDateString()) }}" class="form-input">
+                            </div>
+                            <div>
+                                <label class="form-label">Catatan</label>
+                                <input type="text" name="catatan" value="{{ old('catatan') }}" class="form-input" placeholder="Opsional">
+                            </div>
+                        </div>
+                        <button type="submit" class="btn-primary w-full">Teruskan Disposisi ke Unit Teknis</button>
+                    </form>
+                </div>
+            @endforeach
 
             {{-- ============================================================ 3. PANEL WAKIL REKTOR & UNIT TEKNIS --}}
             @foreach($disposisiSaya as $dispItem)
@@ -583,23 +713,41 @@
             </div>
 
             <div class="print-metadata">
-                <p><span>Nomor</span><span>:</span><span>{{ $surat->nomor_surat ?: '-' }}</span></p>
+                <p><span>Nomor</span><span>:</span><span>{{ $surat->nomor_surat ?: 'Belum dicatat' }}</span></p>
                 <p><span>Tanggal</span><span>:</span><span>{{ $surat->tanggal_surat?->translatedFormat('d F Y') ?? '-' }}</span></p>
-                <p><span>Sifat</span><span>:</span><span>{{ $surat->sifat_surat }}</span></p>
                 <p><span>Perihal</span><span>:</span><span>{{ $surat->perihal }}</span></p>
+                @if($surat->nomor_agenda)
+                    <p><span>Nomor Agenda</span><span>:</span><span>{{ $surat->nomor_agenda }}/{{ $surat->tahun_agenda }}</span></p>
+                @endif
             </div>
 
-            <div class="print-letter-body">{{ $isiCetak ?: 'Tidak ada isi surat.' }}</div>
-            @if($penutupCetak['closing'])
+            @if($surat->tautan_dokumen)
+                <div class="print-letter-body">
+                    Dokumen surat asli tersedia di Google Drive:
+                    <a href="{{ $surat->tautan_dokumen }}">{{ $surat->tautan_dokumen }}</a>
+                </div>
+            @else
+                <div class="print-letter-body">{{ $isiCetak ?: 'Tidak ada isi surat.' }}</div>
+            @endif
+            @if($penutupCetak['closing'] || $surat->path_tanda_tangan)
                 <div class="print-signature">
                     @foreach($penutupCetak['closing'] as $line)
                         <p>{{ $line }}</p>
                     @endforeach
                     @if($penutupCetak['signer'])
-                        <div class="print-signature-space"></div>
+                        @if($surat->path_tanda_tangan)
+                            <img src="{{ route('surat.signature', $surat) }}" alt="Tanda tangan pengirim"
+                                 class="print-signature-image">
+                        @else
+                            <div class="print-signature-space"></div>
+                        @endif
                         @foreach($penutupCetak['signer'] as $line)
                             <p>{{ $line }}</p>
                         @endforeach
+                    @endif
+                    @if(! $penutupCetak['signer'] && $surat->path_tanda_tangan)
+                        <img src="{{ route('surat.signature', $surat) }}" alt="Tanda tangan pengirim"
+                             class="print-signature-image">
                     @endif
                 </div>
             @endif

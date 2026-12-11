@@ -9,7 +9,14 @@ class Lampiran extends Model
 {
     protected $table = 'lampiran';
     protected $primaryKey = 'id_lampiran';
-    protected $fillable = ['id_surat', 'id_disposisi', 'jenis', 'nama_file', 'path_file', 'ukuran_kb'];
+    protected $fillable = ['id_surat', 'id_disposisi', 'jenis', 'nama_file', 'path_file', 'ukuran_kb', 'diganti_pada'];
+
+    protected function casts(): array
+    {
+        return [
+            'diganti_pada' => 'datetime',
+        ];
+    }
 
     public function surat(): BelongsTo
     {

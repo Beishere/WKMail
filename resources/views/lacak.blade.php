@@ -7,7 +7,7 @@
     <div class="card card-body mb-6">
         <form method="GET" action="{{ route('lacak') }}" class="flex flex-col gap-3 sm:flex-row">
             <input type="text" name="q" value="{{ request('q') }}" required
-                   placeholder="Masukkan Nomor Surat (mis. SRT/2026/...) atau kata kunci Perihal..."
+                   placeholder="Masukkan nomor surat (mis. 001/UAS/Q/XII/2026) atau kata kunci perihal..."
                    class="form-input flex-1">
             <button type="submit" class="btn-primary">Lacak Status Surat</button>
         </form>
@@ -31,7 +31,7 @@
                                 <x-status-badge :status="$item->status_terkini" />
                             </div>
                             <p class="mt-1 text-xs font-bold text-slate-900">{{ $item->perihal }}</p>
-                            <p class="mt-0.5 text-[11px] text-slate-500">{{ $item->pengirim?->nama }} • {{ $item->tanggal_surat?->format('d/m/Y') }}</p>
+                            <p class="mt-0.5 text-[11px] text-slate-500">{{ $item->nama_pengirim_tampilan }} • {{ $item->tanggal_surat?->format('d/m/Y') }}</p>
                         </a>
                     @endforeach
                 </div>
@@ -46,10 +46,17 @@
                                 <div>
                                     <span class="font-mono text-xs text-slate-500">{{ $terpilih->nomor_surat }}</span>
                                     <h3 class="text-base font-bold text-slate-900">{{ $terpilih->perihal }}</h3>
+                                    @if($terpilih->nomor_agenda)
+                                        <p class="mt-1 font-mono text-xs text-brand-700">Agenda {{ $terpilih->nomor_agenda }}/{{ $terpilih->tahun_agenda }}</p>
+                                    @endif
                                 </div>
                                 <a href="{{ route('surat.show', $terpilih) }}" class="btn-primary btn-sm">Buka Halaman Surat →</a>
                             </div>
                             <div class="card-body">
+                                @if($terpilih->tautan_dokumen)
+                                    <a href="{{ $terpilih->tautan_dokumen }}" target="_blank" rel="noopener noreferrer"
+                                       class="btn-secondary btn-sm mb-3 inline-flex">Buka Dokumen Drive ↗</a>
+                                @endif
                                 <h4 class="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">Kronologi & Riwayat Status</h4>
                                 <ol class="relative border-l-2 border-brand-200 ml-2 space-y-4">
                                     @foreach($terpilih->riwayat as $rw)

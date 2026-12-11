@@ -30,8 +30,12 @@ class DisposisiController extends Controller
             ->when($tab === 'diteruskan', fn ($q) => $q->where('status', Surat::DIDISPOSISI))
             ->when($tab === 'selesai', fn ($q) => $q->where('status', Surat::SELESAI))
             ->when($request->q, fn ($q, $kw) => $q->whereHas('surat', fn ($s) => $s->cari($kw)))
-            ->orderByRaw("CASE status WHEN 'Terkirim' THEN 0 WHEN 'Pending' THEN 1 ELSE 2 END")
-            ->latest('tanggal_disposisi')
+            ->orderByRaw(
+                "CASE WHEN (SELECT sifat_surat FROM surat WHERE surat.id_surat = disposisi.id_surat) = ? THEN 0 ELSE 1 END",
+                ['Urgent']
+            )
+            ->orderByDesc('disposisi.tanggal_disposisi')
+            ->orderByDesc('disposisi.id_disposisi')
             ->paginate(10)->withQueryString();
 
         $jumlahBaru = Disposisi::query()->untuk($user)->where('status', Surat::TERKIRIM)->count();
@@ -41,7 +45,17 @@ class DisposisiController extends Controller
 
     public function teruskan(Request $request, Disposisi $disposisi): RedirectResponse
     {
-        $this->pastikanMilik($request, $disposisi);
+        $user = $request->user();
+        if ($user->isAdmin()) {
+            abort_unless(
+                $disposisi->id_induk_disposisi === null && $disposisi->unitTujuan?->jenis_unit === 'wakil_rektor',
+                403,
+                'Admin hanya dapat meneruskan disposisi induk dari Rektor.'
+            );
+        } else {
+            $this->pastikanMilik($request, $disposisi);
+        }
+
         abort_if(in_array($disposisi->status, [Surat::SELESAI, Surat::DIDISPOSISI], true), 422, 'Disposisi ini sudah diteruskan/selesai.');
 
         $data = $request->validate([
@@ -52,9 +66,13 @@ class DisposisiController extends Controller
             'batas_waktu' => ['nullable', 'date', 'after_or_equal:today'],
         ], [], ['unit_tujuan' => 'Unit Teknis tujuan']);
 
-        $this->service->teruskan($disposisi, $request->user(), $data);
+        $this->service->teruskan($disposisi, $user, $data);
 
-        return redirect()->route('disposisi.index')->with('success', 'Disposisi berhasil diteruskan ke Unit Teknis.');
+        $redirect = $user->isAdmin()
+            ? redirect()->route('surat.show', $disposisi->surat)
+            : redirect()->route('disposisi.index');
+
+        return $redirect->with('success', 'Disposisi berhasil diteruskan ke Unit Teknis.');
     }
 
     public function progres(Request $request, Disposisi $disposisi): RedirectResponse

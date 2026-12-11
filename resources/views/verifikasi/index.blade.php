@@ -1,6 +1,6 @@
 @extends('layouts.app', [
     'title' => 'Verifikasi & Klasifikasi Surat (Rektorat)',
-    'subtitle' => 'Filter utama: validasi kelengkapan surat, klasifikasi kode sumber (A/B/C) & bidang, serta saran tujuan disposisi',
+    'subtitle' => 'Validasi kelengkapan surat dan klasifikasi kode sumber (A/B/C) serta bidang',
 ])
 
 @section('content')
@@ -12,7 +12,7 @@
             </a>
             <a href="{{ route('verifikasi.index', ['tab' => 'revisi']) }}"
                class="rounded-lg px-3 py-1.5 {{ $tab === 'revisi' ? 'bg-rose-600 text-white' : 'text-slate-600 hover:bg-slate-50' }}">
-                Perlu Revisi ({{ $jumlah['revisi'] }})
+                Perlu Revisi / Perbaikan ({{ $jumlah['revisi'] }})
             </a>
             <a href="{{ route('verifikasi.index', ['tab' => 'tervalidasi']) }}"
                class="rounded-lg px-3 py-1.5 {{ $tab === 'tervalidasi' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-50' }}">
@@ -22,6 +22,11 @@
 
         <form method="GET" action="{{ route('verifikasi.index') }}" class="flex items-center gap-2 w-full sm:w-auto">
             <input type="hidden" name="tab" value="{{ $tab }}">
+            <label for="sort" class="sr-only">Urutkan berdasarkan tanggal</label>
+            <select id="sort" name="sort" class="form-input w-auto" onchange="this.form.submit()">
+                <option value="terbaru" @selected($sort === 'terbaru')>Tanggal terbaru</option>
+                <option value="terlama" @selected($sort === 'terlama')>Tanggal terlama</option>
+            </select>
             <input type="text" name="q" value="{{ request('q') }}" placeholder="Cari surat..." class="form-input flex-1 sm:w-56">
             <button type="submit" class="btn-secondary btn-sm">Cari</button>
         </form>
@@ -44,8 +49,11 @@
                 @forelse($surat as $s)
                     <tr>
                         <td>
-                            <p class="font-mono text-xs font-semibold text-slate-800">{{ $s->nomor_surat }}</p>
+                            <p class="font-mono text-xs font-semibold text-slate-800">{{ $s->nomor_surat ?: 'Nomor belum dicatat' }}</p>
                             <p class="text-xs text-slate-400">{{ $s->tanggal_surat?->format('d/m/Y') }}</p>
+                            @if($s->nomor_agenda)
+                                <p class="mt-0.5 font-mono text-[11px] text-brand-700">Agenda {{ $s->nomor_agenda }}/{{ $s->tahun_agenda }}</p>
+                            @endif
                         </td>
                         <td class="whitespace-normal max-w-md">
                             <div class="flex items-center gap-2">
@@ -54,21 +62,27 @@
                             </div>
                         </td>
                         <td class="text-xs">
-                            <p class="font-medium text-slate-800">{{ $s->pengirim?->nama }}</p>
-                            <p class="text-slate-400">{{ $s->pengirim?->unit?->nama_unit }} (Saran Kode {{ $s->pengirim?->unit?->kode_sumber_default ?? 'B' }})</p>
+                            <p class="font-medium text-slate-800">{{ $s->nama_pengirim_tampilan }}</p>
+                            <p class="text-slate-400">
+                                {{ $s->unit_pengirim_tampilan ?? '—' }}
+                                @if($s->kode_sumber) · Kode {{ $s->kode_sumber }} @endif
+                            </p>
                         </td>
-                        <td class="text-xs text-slate-600">{{ $s->lampiran->count() }} berkas</td>
+                        <td class="text-xs text-slate-600">
+                            {{ $s->lampiran->count() }} berkas
+                            @if($s->tautan_dokumen)
+                                <a href="{{ $s->tautan_dokumen }}" target="_blank" rel="noopener noreferrer" class="mt-1 block font-semibold text-brand-700 hover:underline">Buka Drive ↗</a>
+                            @endif
+                        </td>
                         <td><x-status-badge :status="$s->status_terkini" /></td>
                         <td class="text-right space-x-1.5">
-                            <a href="{{ route('surat.show', $s) }}" class="{{ $tab === 'antrian' ? 'btn-primary' : 'btn-secondary' }} btn-sm">
-                                {{ $tab === 'antrian' ? 'Periksa & Klasifikasi' : 'Detail' }}
-                            </a>
-                            <form method="POST" action="{{ route('surat.destroy', $s) }}" class="inline"
-                                  onsubmit="return confirm('Hapus surat {{ $s->nomor_surat }}?')">
-                                @csrf
-                                @method('DELETE')
-                                <button type="submit" class="btn-danger btn-sm">Hapus</button>
-                            </form>
+                            @if($tab === 'revisi' && $s->nama_pengirim_eksternal)
+                                <a href="{{ route('surat.eksternal.edit', $s) }}" class="btn-danger btn-sm">Perbaiki & Kirim Ulang</a>
+                            @else
+                                <a href="{{ route('surat.show', $s) }}" class="{{ $tab === 'antrian' ? 'btn-primary' : 'btn-secondary' }} btn-sm">
+                                    {{ $tab === 'antrian' ? 'Periksa & Klasifikasi' : 'Detail' }}
+                                </a>
+                            @endif
                         </td>
                     </tr>
                 @empty

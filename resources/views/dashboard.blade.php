@@ -20,10 +20,18 @@
             <p class="text-sm sm:text-base font-bold leading-snug break-words">Selamat datang, {{ $user->nama }}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2 shrink-0">
-            <a href="{{ route('surat.create') }}" class="btn-sm rounded-lg bg-[#ed6623] px-3 py-1.5 text-xs font-bold text-white shadow-sm ring-1 ring-white/30 hover:bg-[#d95316]">
-                + Buat Surat
-            </a>
+            @if($user->isPengirimInternal())
+                <a href="{{ route('surat.create') }}" class="btn-sm rounded-lg bg-[#ed6623] px-3 py-1.5 text-xs font-bold text-white shadow-sm ring-1 ring-white/30 hover:bg-[#d95316]">
+                    + Ajukan Surat
+                </a>
+                <a href="{{ route('surat.editor.create') }}" class="btn-sm rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25">
+                    Editor Surat (Opsional)
+                </a>
+            @endif
             @if($user->isAdmin())
+                <a href="{{ route('surat.eksternal.create') }}" class="btn-sm rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25">
+                    Registrasi Surat Eksternal
+                </a>
                 <a href="{{ route('verifikasi.index') }}" class="btn-sm rounded-lg bg-white/15 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/25">
                     Antrian Validasi
                 </a>
@@ -153,15 +161,15 @@
                                     <td class="min-w-[200px] max-w-xs">
                                         <div class="flex flex-wrap items-center gap-1.5">
                                             <x-sifat-badge :sifat="$s->sifat_surat" />
-                                            <span class="font-mono text-[11px] text-slate-500">{{ $s->nomor_surat }}</span>
+                                            <span class="font-mono text-[11px] text-slate-500">{{ $s->nomor_surat ?: 'Nomor surat belum dicatat' }}</span>
                                         </div>
                                         <a href="{{ route('surat.show', $s) }}" class="mt-0.5 block font-semibold text-slate-800 hover:text-brand-600 leading-snug">
                                             {{ $s->perihal }}
                                         </a>
                                     </td>
                                     <td class="min-w-[150px]">
-                                        <p class="font-medium text-slate-800 leading-snug">{{ $s->pengirim?->nama }}</p>
-                                        <p class="text-[11px] text-slate-400 leading-snug">{{ $s->pengirim?->unit?->nama_unit }}</p>
+                                        <p class="font-medium text-slate-800 leading-snug">{{ $s->nama_pengirim_tampilan }}</p>
+                                        <p class="text-[11px] text-slate-400 leading-snug">{{ $s->unit_pengirim_tampilan ?? '—' }}</p>
                                     </td>
                                     <td class="whitespace-nowrap">
                                         @if($s->kode_klasifikasi)
@@ -174,14 +182,6 @@
                                     <td class="text-right">
                                         <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
                                             <a href="{{ route('surat.show', $s) }}" class="btn-secondary btn-sm">Buka</a>
-                                            @if($user->isAdmin() || $user->isRektor() || $s->id_pengirim === $user->id_pengguna)
-                                                <form method="POST" action="{{ route('surat.destroy', $s) }}" class="inline"
-                                                      onsubmit="return confirm('Hapus surat {{ $s->nomor_surat }}?')">
-                                                    @csrf
-                                                    @method('DELETE')
-                                                    <button type="submit" class="btn-danger btn-sm">Hapus</button>
-                                                </form>
-                                            @endif
                                         </div>
                                     </td>
                                 </tr>

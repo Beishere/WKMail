@@ -31,4 +31,10 @@ return [
         ],
     ],
 
+    'pdf' => [
+        'pdftoppm_binary' => env('PDFTOPPM_BINARY', 'pdftoppm'),
+        'tesseract_binary' => env('TESSERACT_BINARY', 'tesseract'),
+        'tesseract_lang' => env('TESSERACT_LANG', 'ind+eng'),
+    ],
+
 ];

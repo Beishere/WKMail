@@ -101,4 +101,11 @@
 
     .print-signature p { margin: 0; }
     .print-signature-space { height: 17mm; }
+    .print-signature-image {
+        display: block;
+        max-width: 38mm;
+        max-height: 18mm;
+        margin: 2mm 0 2mm auto;
+        object-fit: contain;
+    }
 }

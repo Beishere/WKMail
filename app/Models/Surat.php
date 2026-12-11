@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 class Surat extends Model
 {
@@ -45,9 +46,10 @@ class Surat extends Model
     protected $primaryKey = 'id_surat';
 
     protected $fillable = [
-        'nomor_surat', 'perihal', 'isi_surat', 'tanggal_surat', 'tanggal_diterima', 'sifat_surat',
-        'kode_sumber', 'kode_bidang', 'id_pengirim', 'id_template', 'id_unit_saran', 'catatan_admin',
-        'status_terkini', 'status_sebelum_arsip',
+        'nomor_surat', 'perihal', 'nama_kegiatan', 'singkatan_kegiatan', 'isi_surat', 'isi_surat_eksternal',
+        'nomor_agenda', 'tahun_agenda', 'tautan_dokumen', 'tanggal_surat', 'tanggal_diterima', 'sifat_surat',
+        'kode_sumber', 'kode_bidang', 'id_pengirim', 'nama_pengirim_eksternal', 'instansi_pengirim_eksternal',
+        'id_template', 'id_unit_saran', 'catatan_admin', 'status_terkini', 'status_sebelum_arsip', 'path_tanda_tangan',
     ];
 
     protected function casts(): array
@@ -55,7 +57,20 @@ class Surat extends Model
         return [
             'tanggal_surat' => 'date',
             'tanggal_diterima' => 'datetime',
+            'tahun_nomor_surat' => 'integer',
+            'tahun_agenda' => 'integer',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (Surat $surat): void {
+            if ($surat->nomor_surat !== null && $surat->tanggal_surat !== null) {
+                $surat->tahun_nomor_surat = Carbon::parse($surat->tanggal_surat)->year;
+            } else {
+                $surat->tahun_nomor_surat = null;
+            }
+        });
     }
 
     // ---------------------------------------------------------------- relasi
@@ -87,7 +102,17 @@ class Surat extends Model
 
     public function lampiran(): HasMany
     {
-        return $this->hasMany(Lampiran::class, 'id_surat', 'id_surat')->where('jenis', 'lampiran');
+        return $this->hasMany(Lampiran::class, 'id_surat', 'id_surat')
+            ->where('jenis', 'lampiran')
+            ->whereNull('diganti_pada');
+    }
+
+    public function lampiranDiganti(): HasMany
+    {
+        return $this->hasMany(Lampiran::class, 'id_surat', 'id_surat')
+            ->where('jenis', 'lampiran')
+            ->whereNotNull('diganti_pada')
+            ->latest('diganti_pada');
     }
 
     public function bukti(): HasMany
@@ -120,12 +145,19 @@ class Surat extends Model
         }
 
         if ($user->isRektor()) {
-            return $query->whereNotIn('status_terkini', [self::TERKIRIM, self::PERLU_REVISI]);
+            return $query->where(function (Builder $q) use ($user) {
+                $q->where('id_pengirim', $user->id_pengguna)
+                    ->orWhereNotIn('status_terkini', [self::TERKIRIM, self::PERLU_REVISI]);
+            });
         }
 
         if ($user->isWakilRektor() || $user->isUnitTeknis()) {
-            return $query->whereHas('disposisi', function (Builder $q) use ($user) {
-                $q->where('id_unit_tujuan', $user->id_unit)->orWhere('id_penerima', $user->id_pengguna);
+            return $query->where(function (Builder $q) use ($user) {
+                $q->where('id_pengirim', $user->id_pengguna)
+                    ->orWhereHas('disposisi', function (Builder $disposisi) use ($user) {
+                        $disposisi->where('id_unit_tujuan', $user->id_unit)
+                            ->orWhere('id_penerima', $user->id_pengguna);
+                    });
             });
         }
 
@@ -140,7 +172,10 @@ class Surat extends Model
 
         return $query->where(function (Builder $q) use ($keyword) {
             $q->where('nomor_surat', 'like', "%{$keyword}%")
+                ->orWhere('nomor_agenda', 'like', "%{$keyword}%")
                 ->orWhere('perihal', 'like', "%{$keyword}%")
+                ->orWhere('nama_pengirim_eksternal', 'like', "%{$keyword}%")
+                ->orWhere('instansi_pengirim_eksternal', 'like', "%{$keyword}%")
                 ->orWhereHas('pengirim', fn (Builder $p) => $p->where('nama', 'like', "%{$keyword}%"));
         });
     }
@@ -164,6 +199,16 @@ class Surat extends Model
     public function getIsUrgentAttribute(): bool
     {
         return $this->sifat_surat === 'Urgent';
+    }
+
+    public function getNamaPengirimTampilanAttribute(): string
+    {
+        return $this->pengirim?->nama ?? $this->nama_pengirim_eksternal ?? '—';
+    }
+
+    public function getUnitPengirimTampilanAttribute(): ?string
+    {
+        return $this->pengirim?->unit?->nama_unit ?? $this->instansi_pengirim_eksternal;
     }
 
     /** Indeks tahapan untuk progress tracker. */

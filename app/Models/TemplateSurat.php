@@ -29,12 +29,25 @@ class TemplateSurat extends Model
      */
     public function render(Pengguna $pengguna, ?string $perihal = null): string
     {
-        return strtr($this->isi_template, [
+        $isi = strtr($this->isi_template, [
             '{nama_pengirim}' => $pengguna->nama,
             '{unit_pengirim}' => $pengguna->unit?->nama_unit ?? '-',
             '{nip}' => $pengguna->nip ?? '-',
             '{tanggal}' => now()->translatedFormat('d F Y'),
             '{perihal}' => $perihal ?? $this->perihal_default,
         ]);
+
+        $isi = str_replace(
+            '[Diterbitkan setelah verifikasi Admin]',
+            '[Isi nomor surat]',
+            $isi
+        );
+
+        return preg_replace(
+            '/^(Nomor\s*:\s*)-\s*$/imu',
+            '$1[Isi nomor surat]',
+            $isi,
+            1
+        ) ?? $isi;
     }
 }

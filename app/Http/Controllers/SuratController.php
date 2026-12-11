@@ -11,6 +11,7 @@ use App\Models\Surat;
 use App\Models\TemplateSurat;
 use App\Models\Unit;
 use App\Services\DisposisiService;
+use App\Services\PdfTextExtractionService;
 use App\Services\WordSuratService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -18,6 +19,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -29,9 +31,9 @@ class SuratController extends Controller
 
     public function __construct(
         protected DisposisiService $service,
+        protected PdfTextExtractionService $pdfTextExtraction,
         protected WordSuratService $wordService,
-    ) {
-    }
+    ) {}
 
     /** Daftar surat sesuai hak akses (arsip / surat saya). */
     public function index(Request $request): View
@@ -40,6 +42,7 @@ class SuratController extends Controller
 
         $surat = Surat::query()->visibleTo($user)
             ->with('pengirim.unit', 'bidang')
+            ->withCount(['riwayat as jumlah_permintaan_revisi' => fn ($query) => $query->where('status', Surat::PERLU_REVISI)])
             ->cari($request->q)
             ->when($request->status, fn ($q, $v) => $q->where('status_terkini', $v))
             ->when($request->sifat, fn ($q, $v) => $q->where('sifat_surat', $v))
@@ -47,7 +50,11 @@ class SuratController extends Controller
             ->when($request->kode_bidang, fn ($q, $v) => $q->where('kode_bidang', $v))
             ->when($request->dari, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
             ->when($request->sampai, fn ($q, $v) => $q->whereDate('created_at', '<=', $v))
-            ->latest()
+            ->when($user->isPengirim(), fn ($q) => $q
+                ->orderByRaw("CASE WHEN sifat_surat = 'Urgent' THEN 0 ELSE 1 END")
+                ->orderByRaw('COALESCE(tanggal_diterima, created_at) DESC')
+                ->orderByDesc('id_surat'))
+            ->when(! $user->isPengirim(), fn ($q) => $q->latest())
             ->paginate(7)
             ->withQueryString();
 
@@ -58,8 +65,19 @@ class SuratController extends Controller
         ]);
     }
 
-    public function create(): View
+    public function create(Request $request): View
     {
+        abort_unless($request->user()->isPengirimInternal(), 403, 'Hanya pengirim internal yang dapat mengajukan surat.');
+
+        return view('surat.link-form', [
+            'surat' => new Surat(['tanggal_surat' => now(), 'sifat_surat' => 'Biasa']),
+        ]);
+    }
+
+    public function createEditor(Request $request): View
+    {
+        abort_unless($request->user()->isPengirimInternal(), 403, 'Hanya pengirim internal yang dapat mengajukan surat.');
+
         return view('surat.form', [
             'surat' => new Surat(['tanggal_surat' => now(), 'sifat_surat' => 'Biasa']),
             'templates' => TemplateSurat::orderBy('nama_template')->get(),
@@ -68,9 +86,38 @@ class SuratController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        abort_unless($request->user()->isPengirimInternal(), 403, 'Hanya pengirim internal yang dapat mengajukan surat.');
+
+        $data = $request->validate([
+            'nomor_surat' => ['required', 'string', 'max:100'],
+            'perihal' => ['required', 'string', 'max:255'],
+            'tanggal_surat' => ['required', 'date'],
+            'sifat_surat' => ['required', Rule::in(['Biasa', 'Urgent'])],
+            'tautan_dokumen' => [
+                'required', 'url:https', 'max:2048',
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $host = strtolower((string) parse_url((string) $value, PHP_URL_HOST));
+                    if (! in_array($host, ['drive.google.com', 'docs.google.com'], true)) {
+                        $fail('Tautan harus berasal dari Google Drive atau Google Docs.');
+                    }
+                },
+            ],
+        ]);
+        $this->pastikanNomorSuratTersedia($data['nomor_surat'], $data['tanggal_surat']);
+
+        $surat = $this->service->kirimSurat($request->user(), $data);
+
+        return redirect()->route('surat.show', $surat)
+            ->with('success', 'Pengajuan surat beserta tautan Drive berhasil dikirim dan menunggu validasi Admin Rektorat.');
+    }
+
+    public function storeEditor(Request $request): RedirectResponse
+    {
+        abort_unless($request->user()->isPengirimInternal(), 403, 'Hanya pengirim internal yang dapat mengajukan surat.');
+
         $data = $request->validate([
             'id_template' => ['nullable', 'exists:template_surat,id_template'],
-            'nomor_surat' => ['nullable', 'string', 'max:100', 'unique:surat,nomor_surat'],
+            'nomor_surat' => ['required', 'string', 'max:100'],
             'perihal' => ['required', 'string', 'max:255'],
             'isi_surat' => ['nullable', 'string'],
             'tanggal_surat' => ['required', 'date'],
@@ -79,6 +126,7 @@ class SuratController extends Controller
             'lampiran' => ['nullable', 'array', 'max:5'],
             'lampiran.*' => self::LAMPIRAN_RULES,
         ]);
+        $this->pastikanNomorSuratTersedia($data['nomor_surat'], $data['tanggal_surat']);
 
         $files = $request->file('lampiran', []);
         if ($request->hasFile('file_word_edit')) {
@@ -100,7 +148,7 @@ class SuratController extends Controller
         $surat = $this->service->kirimSurat($request->user(), $data, $files);
 
         return redirect()->route('surat.show', $surat)
-            ->with('success', "Surat berhasil dikirim dengan nomor {$surat->nomor_surat}. Status: Terkirim.");
+            ->with('success', 'Surat berhasil dikirim dan menunggu verifikasi Admin Rektorat.');
     }
 
     public function show(Request $request, Surat $surat): View
@@ -118,11 +166,20 @@ class SuratController extends Controller
             $disposisiSaya->each(fn (Disposisi $d) => $this->service->bacaDisposisi($d->setRelation('surat', $surat), $user));
             $disposisiSaya = $disposisiSaya->map->fresh(['pemberi', 'unitTujuan', 'turunan.unitTujuan', 'bukti']);
         }
+        $disposisiUntukAdmin = collect();
+        if ($user->isAdmin()) {
+            $disposisiUntukAdmin = $surat->disposisi()
+                ->whereNull('id_induk_disposisi')
+                ->whereNotIn('status', [Surat::SELESAI, Surat::DIDISPOSISI])
+                ->whereHas('unitTujuan', fn ($query) => $query->where('jenis_unit', 'wakil_rektor'))
+                ->with('pemberi', 'unitTujuan')
+                ->get();
+        }
         Notifikasi::where('id_pengguna', $user->id_pengguna)->where('id_surat', $surat->id_surat)
             ->update(['sudah_dibaca' => true]);
 
         $surat->refresh()->load([
-            'pengirim.unit', 'kategoriSumber', 'bidang', 'template', 'unitSaran', 'lampiran', 'bukti.disposisi.unitTujuan',
+            'pengirim.unit', 'kategoriSumber', 'bidang', 'template', 'lampiran', 'lampiranDiganti', 'bukti.disposisi.unitTujuan',
             'riwayat.pengguna.role',
         ]);
 
@@ -145,6 +202,7 @@ class SuratController extends Controller
             ],
             'pohonDisposisi' => $pohonDisposisi,
             'disposisiSaya' => $disposisiSaya,
+            'disposisiUntukAdmin' => $disposisiUntukAdmin,
             'kategori' => KategoriSumber::orderBy('kode_sumber')->get(),
             'bidang' => KodeBidang::with('unitWr')->orderBy('kode_bidang')->get(),
             'unitWr' => $unitWr,
@@ -156,6 +214,10 @@ class SuratController extends Controller
     {
         $this->pastikanBisaRevisi($request, $surat);
 
+        if ($surat->tautan_dokumen) {
+            return view('surat.link-form', ['surat' => $surat]);
+        }
+
         return view('surat.form', [
             'surat' => $surat->load('lampiran'),
             'templates' => TemplateSurat::orderBy('nama_template')->get(),
@@ -166,8 +228,34 @@ class SuratController extends Controller
     {
         $this->pastikanBisaRevisi($request, $surat);
 
+        if ($surat->tautan_dokumen) {
+            $data = $request->validate([
+                'nomor_surat' => ['required', 'string', 'max:100'],
+                'perihal' => ['required', 'string', 'max:255'],
+                'tanggal_surat' => ['required', 'date'],
+                'sifat_surat' => ['required', Rule::in(['Biasa', 'Urgent'])],
+                'tautan_dokumen' => [
+                    'required', 'url:https', 'max:2048',
+                    function (string $attribute, mixed $value, \Closure $fail): void {
+                        $host = strtolower((string) parse_url((string) $value, PHP_URL_HOST));
+                        if (! in_array($host, ['drive.google.com', 'docs.google.com'], true)) {
+                            $fail('Tautan harus berasal dari Google Drive atau Google Docs.');
+                        }
+                    },
+                ],
+            ]);
+            $this->pastikanNomorSuratTersedia($data['nomor_surat'], $data['tanggal_surat'], $surat);
+            $sedangDirevisi = $surat->status_terkini === Surat::PERLU_REVISI;
+            $this->service->kirimUlang($surat, $request->user(), $data);
+
+            return redirect()->route('surat.show', $surat)
+                ->with('success', $sedangDirevisi
+                    ? 'Revisi pengajuan dan tautan Drive berhasil dikirim ulang.'
+                    : 'Perubahan pengajuan surat dan tautan Drive berhasil disimpan.');
+        }
+
         $data = $request->validate([
-            'nomor_surat' => ['nullable', 'string', 'max:100', Rule::unique('surat', 'nomor_surat')->ignore($surat->id_surat, 'id_surat')],
+            'nomor_surat' => ['required', 'string', 'max:100'],
             'perihal' => ['required', 'string', 'max:255'],
             'isi_surat' => ['nullable', 'string'],
             'tanggal_surat' => ['required', 'date'],
@@ -176,6 +264,7 @@ class SuratController extends Controller
             'lampiran' => ['nullable', 'array', 'max:5'],
             'lampiran.*' => self::LAMPIRAN_RULES,
         ]);
+        $this->pastikanNomorSuratTersedia($data['nomor_surat'], $data['tanggal_surat'], $surat);
 
         $files = $request->file('lampiran', []);
         if ($request->hasFile('file_word_edit')) {
@@ -194,58 +283,36 @@ class SuratController extends Controller
             array_unshift($files, $wordFile);
         }
 
-        if (($request->user()->isAdmin() || $request->user()->isRektor()) && $surat->status_terkini !== Surat::PERLU_REVISI) {
-            $surat->update(collect($data)->only(['nomor_surat', 'perihal', 'isi_surat', 'tanggal_surat', 'sifat_surat'])->filter(fn ($v) => $v !== null)->all());
-            if (! empty($files)) {
-                $this->service->simpanLampiran($surat, $files);
-            }
-            return redirect()->route('surat.show', $surat)->with('success', 'Data surat & berkas berhasil diperbarui.');
-        }
-
+        $sedangDirevisi = $surat->status_terkini === Surat::PERLU_REVISI;
         $this->service->kirimUlang($surat, $request->user(), $data, $files);
 
-        return redirect()->route('surat.show', $surat)->with('success', 'Surat berhasil diperbarui dan dikirim ke Rektorat.');
+        return redirect()->route('surat.show', $surat)
+            ->with('success', $sedangDirevisi
+                ? 'Revisi surat berhasil dikirim ulang ke Rektorat.'
+                : 'Perubahan pengajuan surat berhasil disimpan.');
     }
 
     public function destroy(Request $request, Surat $surat): RedirectResponse
     {
-        $this->pastikanBisaRevisi($request, $surat);
+        $this->service->hapusPengajuan($surat, $request->user());
 
-        foreach ($surat->semuaLampiran as $lamp) {
-            Storage::disk('local')->delete($lamp->path_file);
-        }
-        $surat->delete();
-
-        $referer = $request->headers->get('referer');
-        if ($referer && ! str_contains($referer, '/surat/' . $surat->id_surat)) {
-            return back()->with('success', "Surat {$surat->nomor_surat} berhasil dihapus.");
-        }
-
-        return redirect()->route('surat.index')->with('success', "Surat {$surat->nomor_surat} berhasil dihapus.");
+        return redirect()->route('surat.index')
+            ->with('success', 'Pengajuan dan seluruh riwayat WKMail terkait berhasil dihapus. Dokumen di Google Drive tidak ikut dihapus.');
     }
 
-    public function destroyBulk(Request $request): RedirectResponse
+    private function pastikanNomorSuratTersedia(string $nomor, string $tanggal, ?Surat $suratDikecualikan = null): void
     {
-        $ids = $request->validate([
-            'ids' => ['required', 'array', 'min:1'],
-            'ids.*' => ['integer', 'exists:surat,id_surat'],
-        ])['ids'];
-
-        $user = $request->user();
-        $daftar = Surat::whereIn('id_surat', $ids)->with('semuaLampiran')->get();
-        $terhapus = 0;
-
-        foreach ($daftar as $surat) {
-            if ($user->isAdmin() || $user->isRektor() || $surat->id_pengirim === $user->id_pengguna) {
-                foreach ($surat->semuaLampiran as $lamp) {
-                    Storage::disk('local')->delete($lamp->path_file);
-                }
-                $surat->delete();
-                $terhapus++;
-            }
+        $tahun = (int) \Illuminate\Support\Carbon::parse($tanggal)->year;
+        $query = Surat::where('nomor_surat', $nomor)->where('tahun_nomor_surat', $tahun);
+        if ($suratDikecualikan) {
+            $query->where('id_surat', '!=', $suratDikecualikan->getKey());
         }
 
-        return back()->with('success', "{$terhapus} surat berhasil dihapus.");
+        if ($query->exists()) {
+            throw ValidationException::withMessages([
+                'nomor_surat' => 'Nomor surat tersebut sudah digunakan pada tahun yang sama.',
+            ]);
+        }
     }
 
     public function hapusLampiran(Request $request, Lampiran $lampiran): RedirectResponse
@@ -267,9 +334,21 @@ class SuratController extends Controller
         return Storage::disk('local')->download($lampiran->path_file, $lampiran->nama_file);
     }
 
+    public function tandaTangan(Request $request, Surat $surat): StreamedResponse
+    {
+        abort_unless($surat->isVisibleTo($request->user()), 403, 'Anda tidak memiliki akses ke surat ini.');
+        abort_unless($surat->path_tanda_tangan && Storage::disk('local')->exists($surat->path_tanda_tangan), 404);
+
+        return Storage::disk('local')->response($surat->path_tanda_tangan, headers: [
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     /** Pengisian perihal & isi surat otomatis dari template. */
     public function renderTemplate(Request $request, TemplateSurat $template): JsonResponse
     {
+        abort_unless($request->user()->isPengirimInternal(), 403, 'Fitur template surat hanya tersedia bagi pengirim internal.');
+
         $user = $request->user()->load('unit');
 
         return response()->json([
@@ -286,6 +365,7 @@ class SuratController extends Controller
         if ($template->path_kop && str_starts_with($template->path_kop, 'public/')) {
             $full = public_path(substr($template->path_kop, 7));
             abort_unless(is_file($full), 404);
+
             return response()->file($full);
         }
 
@@ -299,6 +379,7 @@ class SuratController extends Controller
         if ($template->path_file_template && str_starts_with($template->path_file_template, 'public/')) {
             $full = public_path(substr($template->path_file_template, 7));
             abort_unless(is_file($full), 404);
+
             return response()->download($full, $template->nama_file_template ?? 'Kop-Surat-UKWK.docx');
         }
 
@@ -314,9 +395,35 @@ class SuratController extends Controller
     {
         abort_unless($surat->isVisibleTo($request->user()), 403, 'Anda tidak memiliki akses ke surat ini.');
 
+        if ($surat->nama_pengirim_eksternal && ! trim((string) $surat->isi_surat_eksternal)) {
+            $lampiran = $surat->lampiran()->get();
+            if ($lampiran->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'lampiran' => 'Surat eksternal ini belum memiliki PDF asli untuk diekstrak.',
+                ]);
+            }
+
+            $sources = $lampiran->map(function (Lampiran $file): array {
+                if (strtolower(pathinfo($file->nama_file, PATHINFO_EXTENSION)) !== 'pdf') {
+                    throw ValidationException::withMessages([
+                        'lampiran' => "Lampiran {$file->nama_file} bukan PDF dan tidak dapat diekstrak.",
+                    ]);
+                }
+
+                return [
+                    'path' => Storage::disk('local')->path($file->path_file),
+                    'name' => $file->nama_file,
+                ];
+            })->all();
+
+            $surat->update([
+                'isi_surat_eksternal' => $this->pdfTextExtraction->extractStoredFiles($sources),
+            ]);
+        }
+
         $tempPath = $this->wordService->generateFromSurat($surat);
-        $safeNomor = Str::slug($surat->nomor_surat ?: 'surat-' . $surat->id_surat, '-');
-        $fileName = 'Surat-UKWK-' . strtoupper($safeNomor) . '.docx';
+        $safeNomor = Str::slug($surat->nomor_surat ?: 'surat-'.$surat->id_surat, '-');
+        $fileName = 'Surat-UKWK-'.strtoupper($safeNomor).'.docx';
 
         return response()->download($tempPath, $fileName, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -328,6 +435,8 @@ class SuratController extends Controller
      */
     public function unduhDraftWord(Request $request): BinaryFileResponse
     {
+        abort_unless($request->user()->isPengirimInternal(), 403, 'Fitur draf surat hanya tersedia bagi pengirim internal.');
+
         $data = $request->validate([
             'nomor_surat' => ['nullable', 'string', 'max:100'],
             'tanggal_surat' => ['nullable', 'string', 'max:50'],
@@ -336,9 +445,12 @@ class SuratController extends Controller
             'isi_surat' => ['nullable', 'string'],
         ]);
 
+        $data['signature_path'] = $request->user()->path_tanda_tangan
+            ? Storage::disk('local')->path($request->user()->path_tanda_tangan)
+            : null;
         $tempPath = $this->wordService->generateDocx($data);
         $safePerihal = Str::slug($data['perihal'] ?? 'draf-surat', '-') ?: 'draf-surat';
-        $fileName = 'Draf-Surat-UKWK-' . Str::limit($safePerihal, 40, '') . '.docx';
+        $fileName = 'Draf-Surat-UKWK-'.Str::limit($safePerihal, 40, '').'.docx';
 
         return response()->download($tempPath, $fileName, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -350,6 +462,8 @@ class SuratController extends Controller
      */
     public function importWord(Request $request): JsonResponse
     {
+        abort_unless($request->user()->isPengirimInternal(), 403, 'Impor surat hanya tersedia bagi pengirim internal.');
+
         $request->validate([
             'file_word' => ['required', 'file', 'max:10240', 'mimes:docx'],
         ]);
@@ -357,6 +471,7 @@ class SuratController extends Controller
         $file = $request->file('file_word');
         try {
             $extracted = $this->wordService->extractFromDocx($file);
+
             return response()->json([
                 'ok' => true,
                 'nama_file' => $file->getClientOriginalName(),
@@ -376,10 +491,12 @@ class SuratController extends Controller
     protected function pastikanBisaRevisi(Request $request, Surat $surat): void
     {
         $user = $request->user();
-        if ($user->isAdmin() || $user->isRektor() || $surat->id_pengirim === $user->id_pengguna) {
-            return;
-        }
-
-        abort(403, 'Anda tidak memiliki hak akses untuk mengubah atau menghapus surat ini.');
+        abort_unless(
+            $user->isPengirimInternal()
+                && $surat->id_pengirim === $user->id_pengguna
+                && in_array($surat->status_terkini, [Surat::TERKIRIM, Surat::PERLU_REVISI], true),
+            403,
+            'Surat hanya dapat diedit oleh pengirimnya sebelum divalidasi Admin Rektorat.'
+        );
     }
 }
