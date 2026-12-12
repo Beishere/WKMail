@@ -8,8 +8,10 @@ use App\Models\Surat;
 use App\Models\TemplateSurat;
 use App\Models\Unit;
 use App\Services\DisposisiService;
+use App\Services\NomorSuratService;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Carbon;
+use RuntimeException;
 
 /**
  * Contoh surat pada berbagai tahap alur agar dashboard & tracking langsung terisi saat demo.
@@ -17,11 +19,13 @@ use Illuminate\Support\Carbon;
 class DemoSuratSeeder extends Seeder
 {
     protected DisposisiService $svc;
-    protected array $nomorSuratPerTahun = [];
+    protected NomorSuratService $nomorSuratService;
+    protected array $sifatSuratPerSurat = [];
 
-    public function run(DisposisiService $svc): void
+    public function run(DisposisiService $svc, NomorSuratService $nomorSuratService): void
     {
         $this->svc = $svc;
+        $this->nomorSuratService = $nomorSuratService;
 
         $u = fn (string $email) => Pengguna::where('email', $email)->firstOrFail();
         $unit = fn (string $prefix) => Unit::where('nama_unit', 'like', $prefix . '%')->firstOrFail()->id_unit;
@@ -37,8 +41,8 @@ class DemoSuratSeeder extends Seeder
         $tpl = fn (string $nama) => TemplateSurat::where('nama_template', $nama)->first();
 
         // 1) Selesai penuh: FT -> Admin -> Rektor -> WR II -> BAU -> Selesai
-        $s = $this->kirim($u('teknik@widyakarya.ac.id'), 'Permohonan Peminjaman Aula St. Thomas Aquinas untuk Yudisium Fakultas Teknik', 'Urgent', $tpl('Peminjaman Sarana & Prasarana'), now()->subMonths(2)->setTime(8, 30));
-        $this->at(now()->subMonths(2)->setTime(10, 0), fn () => $svc->validasi($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'D', 'id_unit_saran' => $unit('Wakil Rektor II')]));
+        $s = $this->kirim($u('teknik@widyakarya.ac.id'), 'Permohonan Peminjaman Aula St. Thomas Aquinas untuk Yudisium Fakultas Teknik', 'Urgent', $tpl('Peminjaman Sarana & Prasarana'), now()->subMonths(2)->setTime(8, 30), 'D');
+        $this->at(now()->subMonths(2)->setTime(10, 0), fn () => $this->validasiDemo($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'D', 'id_unit_saran' => $unit('Wakil Rektor II')]));
         $this->at(now()->subMonths(2)->setTime(13, 0), fn () => $svc->tandaiDibaca($s->fresh(), $rektor));
         $this->at(now()->subMonths(2)->setTime(13, 15), fn () => $svc->disposisiRektor($s->fresh(), $rektor, ['unit_tujuan' => [$unit('Wakil Rektor II')], 'instruksi' => 'Mohon ditindaklanjuti dan dikoordinasikan dengan BAU.']));
         $d = Disposisi::where('id_surat', $s->id_surat)->first();
@@ -49,8 +53,8 @@ class DemoSuratSeeder extends Seeder
         $this->at(now()->subMonths(2)->addDays(3)->setTime(15, 0), fn () => $svc->selesaikan($d2->fresh(), $bau, 'Aula telah dijadwalkan dan perlengkapan disiapkan.'));
 
         // 2) Diproses: HMJ SI eCommerce -> ... -> WR III -> BKA Diproses
-        $s = $this->kirim($u('hmjsi@widyakarya.ac.id'), 'Permohonan Izin Seminar Nasional Sistem Informasi eCommerce', 'Biasa', $tpl('Permohonan Izin Kegiatan'), now()->subDays(6)->setTime(9, 0));
-        $this->at(now()->subDays(6)->setTime(11, 0), fn () => $svc->validasi($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'O', 'id_unit_saran' => $unit('Wakil Rektor III')]));
+        $s = $this->kirim($u('hmjsi@widyakarya.ac.id'), 'Permohonan Izin Seminar Nasional Sistem Informasi eCommerce', 'Biasa', $tpl('Permohonan Izin Kegiatan'), now()->subDays(6)->setTime(9, 0), 'O');
+        $this->at(now()->subDays(6)->setTime(11, 0), fn () => $this->validasiDemo($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'O', 'id_unit_saran' => $unit('Wakil Rektor III')]));
         $this->at(now()->subDays(5)->setTime(8, 0), fn () => $svc->tandaiDibaca($s->fresh(), $rektor));
         $this->at(now()->subDays(5)->setTime(8, 20), fn () => $svc->disposisiRektor($s->fresh(), $rektor, ['unit_tujuan' => [$unit('Wakil Rektor III')], 'instruksi' => 'Setujui dan dampingi pelaksanaan.', 'batas_waktu' => now()->addDays(7)->toDateString()]));
         $d = Disposisi::where('id_surat', $s->id_surat)->first();
@@ -59,31 +63,31 @@ class DemoSuratSeeder extends Seeder
         $this->at(now()->subDays(3)->setTime(13, 0), fn () => $svc->updateProgres($d2, $bka, Surat::DIPROSES, 'Sedang menyiapkan surat izin kegiatan kemahasiswaan.'));
 
         // 3) Divalidasi, menunggu Rektor (urgent)
-        $s = $this->kirim($u('yayasan@widyakarya.ac.id'), 'Undangan Rapat Koordinasi Rencana Kerja & Anggaran Tahunan Yayasan PTK Adisucipto', 'Urgent', $tpl('Undangan'), now()->subDay()->setTime(14, 0));
-        $this->at(now()->subDay()->setTime(15, 0), fn () => $svc->validasi($s, $admin, ['kode_sumber' => 'A', 'kode_bidang' => 'B', 'id_unit_saran' => $unit('Wakil Rektor II'), 'catatan_admin' => 'Rapat dijadwalkan minggu depan bersama Pembina Yayasan.']));
+        $s = $this->kirim($u('yayasan@widyakarya.ac.id'), 'Undangan Rapat Koordinasi Rencana Kerja & Anggaran Tahunan Yayasan PTK Adisucipto', 'Urgent', $tpl('Undangan'), now()->subDay()->setTime(14, 0), 'B');
+        $this->at(now()->subDay()->setTime(15, 0), fn () => $this->validasiDemo($s, $admin, ['kode_sumber' => 'A', 'kode_bidang' => 'B', 'id_unit_saran' => $unit('Wakil Rektor II'), 'catatan_admin' => 'Rapat dijadwalkan minggu depan bersama Pembina Yayasan.']));
 
         // 4) Terkirim, menunggu validasi admin
-        $this->kirim($u('fh@widyakarya.ac.id'), 'Permohonan Narasumber Kuliah Tamu Fakultas Hukum UKWK', 'Urgent', $tpl('Undangan'), now()->subHours(2));
+        $this->kirim($u('fh@widyakarya.ac.id'), 'Permohonan Narasumber Kuliah Tamu Fakultas Hukum UKWK', 'Urgent', $tpl('Undangan'), now()->subHours(2), 'H');
 
         // 5) Perlu revisi
-        $s = $this->kirim($u('hmjsi@widyakarya.ac.id'), 'Permohonan Izin Kegiatan Himpunan Mahasiswa', 'Biasa', null, now()->subDays(2)->setTime(10, 0));
+        $s = $this->kirim($u('hmjsi@widyakarya.ac.id'), 'Permohonan Izin Kegiatan Himpunan Mahasiswa', 'Biasa', null, now()->subDays(2)->setTime(10, 0), 'O');
         $this->at(now()->subDays(2)->setTime(13, 0), fn () => $svc->tolak($s, $admin, 'Mohon lampirkan proposal kegiatan dan rincian anggaran (RAB).'));
 
         // 6) Diarsipkan sebagai informasi
-        $s = $this->kirim($u('feb@widyakarya.ac.id'), 'Laporan Pelaksanaan Kuliah Umum Manajemen & Akuntansi FEB UKWK', 'Biasa', null, now()->subMonth()->setTime(9, 0));
-        $this->at(now()->subMonth()->setTime(11, 0), fn () => $svc->validasi($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'Q']));
+        $s = $this->kirim($u('feb@widyakarya.ac.id'), 'Laporan Pelaksanaan Kuliah Umum Manajemen & Akuntansi FEB UKWK', 'Biasa', null, now()->subMonth()->setTime(9, 0), 'Q');
+        $this->at(now()->subMonth()->setTime(11, 0), fn () => $this->validasiDemo($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'Q']));
         $this->at(now()->subMonth()->setTime(14, 0), fn () => $svc->tandaiDibaca($s->fresh(), $rektor));
         $this->at(now()->subMonth()->setTime(14, 5), fn () => $svc->arsipkan($s->fresh(), $rektor, 'Sebagai informasi pimpinan.'));
 
         // 7) Didisposisi ke WR I, belum diteruskan
-        $s = $this->kirim($u('pertanian@widyakarya.ac.id'), 'Permohonan Data Akademik untuk Akreditasi Prodi Agribisnis & Teknologi Pangan', 'Urgent', $tpl('Permohonan Data Akademik'), now()->subDays(3)->setTime(8, 0));
-        $this->at(now()->subDays(3)->setTime(9, 0), fn () => $svc->validasi($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'Q', 'id_unit_saran' => $unit('Wakil Rektor I')]));
+        $s = $this->kirim($u('pertanian@widyakarya.ac.id'), 'Permohonan Data Akademik untuk Akreditasi Prodi Agribisnis & Teknologi Pangan', 'Urgent', $tpl('Permohonan Data Akademik'), now()->subDays(3)->setTime(8, 0), 'Q');
+        $this->at(now()->subDays(3)->setTime(9, 0), fn () => $this->validasiDemo($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'Q', 'id_unit_saran' => $unit('Wakil Rektor I')]));
         $this->at(now()->subDays(2)->setTime(8, 0), fn () => $svc->tandaiDibaca($s->fresh(), $rektor));
         $this->at(now()->subDays(2)->setTime(8, 10), fn () => $svc->disposisiRektor($s->fresh(), $rektor, ['unit_tujuan' => [$unit('Wakil Rektor I')], 'instruksi' => 'Prioritaskan, koordinasikan dengan BAA dan LPM.', 'batas_waktu' => now()->addDays(3)->toDateString()]));
 
         // 8) Pending di BAU
-        $s = $this->kirim($u('hmjsi@widyakarya.ac.id'), 'Permohonan Pencairan Dana Kompetisi Inovasi Digital Mahasiswa', 'Biasa', $tpl('Permohonan Pencairan Dana'), now()->subDays(10)->setTime(9, 0));
-        $this->at(now()->subDays(10)->setTime(10, 0), fn () => $svc->validasi($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'B', 'id_unit_saran' => $unit('Wakil Rektor II')]));
+        $s = $this->kirim($u('hmjsi@widyakarya.ac.id'), 'Permohonan Pencairan Dana Kompetisi Inovasi Digital Mahasiswa', 'Biasa', $tpl('Permohonan Pencairan Dana'), now()->subDays(10)->setTime(9, 0), 'B');
+        $this->at(now()->subDays(10)->setTime(10, 0), fn () => $this->validasiDemo($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => 'B', 'id_unit_saran' => $unit('Wakil Rektor II')]));
         $this->at(now()->subDays(9)->setTime(8, 0), fn () => $svc->tandaiDibaca($s->fresh(), $rektor));
         $this->at(now()->subDays(9)->setTime(8, 30), fn () => $svc->disposisiRektor($s->fresh(), $rektor, ['unit_tujuan' => [$unit('Wakil Rektor II')], 'instruksi' => 'Proses sesuai ketentuan anggaran.']));
         $d = Disposisi::where('id_surat', $s->id_surat)->first();
@@ -97,8 +101,8 @@ class DemoSuratSeeder extends Seeder
                   [3, 'Permohonan Rekomendasi Beasiswa Mahasiswa UKWK', 'O', 'Wakil Rektor III', 'BKA', $wr3, $bka],
                   [1, 'Permohonan Pengangkatan Dosen Tamu Praktisi', 'C', 'Wakil Rektor II', 'BAU', $wr2, $bau]] as [$bln, $perihal, $bid, $wrNama, $utNama, $wrUser, $utUser]) {
             $t = now()->subMonths($bln)->startOfMonth()->addDays(9)->setTime(9, 0);
-            $s = $this->kirim($u('teknik@widyakarya.ac.id'), $perihal, 'Biasa', null, $t);
-            $this->at($t->copy()->addHours(2), fn () => $svc->validasi($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => $bid, 'id_unit_saran' => $unit($wrNama)]));
+            $s = $this->kirim($u('teknik@widyakarya.ac.id'), $perihal, 'Biasa', null, $t, $bid);
+            $this->at($t->copy()->addHours(2), fn () => $this->validasiDemo($s, $admin, ['kode_sumber' => 'B', 'kode_bidang' => $bid, 'id_unit_saran' => $unit($wrNama)]));
             $this->at($t->copy()->addHours(5), fn () => $svc->tandaiDibaca($s->fresh(), $rektor));
             $this->at($t->copy()->addHours(5)->addMinutes(10), fn () => $svc->disposisiRektor($s->fresh(), $rektor, ['unit_tujuan' => [$unit($wrNama)], 'instruksi' => 'Tindak lanjuti.']));
             $d = Disposisi::where('id_surat', $s->id_surat)->first();
@@ -110,20 +114,33 @@ class DemoSuratSeeder extends Seeder
         Carbon::setTestNow();
     }
 
-    protected function kirim(Pengguna $p, string $perihal, string $sifat, ?TemplateSurat $tpl, Carbon $waktu): Surat
+    protected function kirim(Pengguna $p, string $perihal, string $sifat, ?TemplateSurat $tpl, Carbon $waktu, string $kodeBidang): Surat
     {
-        $tahun = $waktu->year;
-        $urut = $this->nomorSuratPerTahun[$tahun] ?? 0;
-        $this->nomorSuratPerTahun[$tahun] = $urut + 1;
+        $kodePengirim = array_key_first($this->nomorSuratService->pilihanKodePengirim($p));
+        if (! $kodePengirim && $p->unit?->jenis_unit === 'yayasan') {
+            $kodePengirim = 'YAYASAN';
+        }
+        if (! $kodePengirim) {
+            throw new RuntimeException("Kode pengirim surat untuk {$p->email} tidak tersedia.");
+        }
 
-        return $this->at($waktu, fn () => $this->svc->kirimSurat($p->load('unit'), [
-            'nomor_surat' => str_pad((string) ($urut + 1), 3, '0', STR_PAD_LEFT).'/DEMO/'.$tahun,
+        $surat = $this->at($waktu, fn () => $this->svc->kirimSurat($p->load('unit'), [
+            'kode_pengirim_surat' => $kodePengirim,
+            'kode_bidang' => $kodeBidang,
             'perihal' => $perihal,
             'isi_surat' => $tpl ? $tpl->render($p, $perihal) : "Dengan hormat,\n\nBersama ini kami sampaikan {$perihal}.\n\nHormat kami,\n{$p->nama}",
             'tanggal_surat' => $waktu->toDateString(),
-            'sifat_surat' => $sifat,
             'id_template' => $tpl?->id_template,
         ]));
+        $this->sifatSuratPerSurat[$surat->id_surat] = $sifat;
+
+        return $surat;
+    }
+
+    protected function validasiDemo(Surat $surat, Pengguna $admin, array $data): void
+    {
+        $data['sifat_surat'] = $this->sifatSuratPerSurat[$surat->id_surat] ?? $surat->sifat_surat;
+        $this->svc->validasi($surat, $admin, $data);
     }
 
     protected function at(Carbon $waktu, callable $fn): mixed

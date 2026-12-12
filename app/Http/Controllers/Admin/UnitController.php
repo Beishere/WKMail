@@ -72,6 +72,12 @@ class UnitController extends Controller
             'nama_unit' => ['required', 'string', 'max:150'],
             'jenis_unit' => ['required', Rule::in(array_keys(Unit::JENIS))],
             'id_induk' => ['nullable', 'exists:unit,id_unit', Rule::notIn([$unit?->id_unit])],
+            'kode_pengirim_surat' => [
+                'nullable',
+                'required_if:jenis_unit,program_studi',
+                Rule::in(['FT', 'SI', 'TM', 'TS', 'FEB', 'MNJ', 'AKN', 'FH', 'FP', 'AGR', 'FTP']),
+                Rule::unique('unit', 'kode_pengirim_surat')->ignore($unit?->id_unit, 'id_unit'),
+            ],
         ]);
     }
 }

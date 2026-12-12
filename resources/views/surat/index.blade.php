@@ -1,6 +1,13 @@
 @php
     /** @var \App\Models\Pengguna $authUser */
     $authUser = auth()->user();
+    $sortUrl = fn (string $column) => route('surat.index', array_merge(request()->except('page'), [
+        'sort' => $column,
+        'direction' => request('sort') === $column && request('direction') === 'asc' ? 'desc' : 'asc',
+    ]));
+    $sortIndicator = fn (string $column) => request('sort') === $column
+        ? (request('direction') === 'desc' ? ' ↓' : ' ↑')
+        : '';
 @endphp
 
 @extends('layouts.app', [
@@ -83,11 +90,15 @@
             <table class="table">
                 <thead>
                 <tr>
-                    <th>Nomor & Tanggal</th>
-                    <th>Perihal</th>
-                    <th>Pengirim</th>
-                    <th>Kode</th>
-                    <th>Status</th>
+                    <th>
+                        <a href="{{ $sortUrl('nomor') }}" class="hover:text-brand-700">Nomor{{ $sortIndicator('nomor') }}</a>
+                        <span class="text-slate-400">/</span>
+                        <a href="{{ $sortUrl('tanggal') }}" class="hover:text-brand-700">Tanggal{{ $sortIndicator('tanggal') }}</a>
+                    </th>
+                    <th><a href="{{ $sortUrl('perihal') }}" class="hover:text-brand-700">Perihal{{ $sortIndicator('perihal') }}</a></th>
+                    <th><a href="{{ $sortUrl('pengirim') }}" class="hover:text-brand-700">Pengirim{{ $sortIndicator('pengirim') }}</a></th>
+                    <th><a href="{{ $sortUrl('kode') }}" class="hover:text-brand-700">Kode{{ $sortIndicator('kode') }}</a></th>
+                    <th><a href="{{ $sortUrl('status') }}" class="hover:text-brand-700">Status{{ $sortIndicator('status') }}</a></th>
                     <th class="text-right">Aksi</th>
                 </tr>
                 </thead>

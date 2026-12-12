@@ -47,7 +47,7 @@ class Surat extends Model
 
     protected $fillable = [
         'nomor_surat', 'perihal', 'nama_kegiatan', 'singkatan_kegiatan', 'isi_surat', 'isi_surat_eksternal',
-        'nomor_agenda', 'tahun_agenda', 'tautan_dokumen', 'tanggal_surat', 'tanggal_diterima', 'sifat_surat',
+        'nomor_agenda', 'tahun_agenda', 'tautan_dokumen', 'kode_pengirim_surat', 'tanggal_surat', 'tanggal_diterima', 'sifat_surat',
         'kode_sumber', 'kode_bidang', 'id_pengirim', 'nama_pengirim_eksternal', 'instansi_pengirim_eksternal',
         'id_template', 'id_unit_saran', 'catatan_admin', 'status_terkini', 'status_sebelum_arsip', 'path_tanda_tangan',
     ];
@@ -65,7 +65,9 @@ class Surat extends Model
     protected static function booted(): void
     {
         static::saving(function (Surat $surat): void {
-            if ($surat->nomor_surat !== null && $surat->tanggal_surat !== null) {
+            if ($surat->nomor_surat !== null && preg_match('/\/(\d{4})$/', $surat->nomor_surat, $match)) {
+                $surat->tahun_nomor_surat = (int) $match[1];
+            } elseif ($surat->nomor_surat !== null && $surat->tanggal_surat !== null) {
                 $surat->tahun_nomor_surat = Carbon::parse($surat->tanggal_surat)->year;
             } else {
                 $surat->tahun_nomor_surat = null;

@@ -27,12 +27,16 @@
             ['label' => 'Ketua LPM UKWK', 'sub' => 'lpm@widyakarya.ac.id', 'email' => 'lpm@widyakarya.ac.id', 'password' => 'password', 'badge' => 'LPM • Tkt IV', 'color' => 'bg-emerald-600 text-white'],
             ['label' => 'Kepala PUSTIK UKWK', 'sub' => 'pustik@widyakarya.ac.id', 'email' => 'pustik@widyakarya.ac.id', 'password' => 'password', 'badge' => 'PUSTIK • Tkt IV', 'color' => 'bg-emerald-600 text-white'],
         ]],
-        ['group' => 'Tingkat V • Pengirim Surat (Yayasan A / Fakultas & Internal B)', 'items' => [
+        ['group' => 'Tingkat V • Pengirim Surat (Yayasan, Fakultas, Admin Fakultas & Internal B)', 'items' => [
             ['label' => 'Budi Santoso Djadja, S.H., M.M.', 'sub' => 'Yayasan PTK Adisucipto Malang', 'email' => 'yayasan@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Kode A • Yayasan', 'color' => 'bg-amber-500 text-slate-950'],
             ['label' => 'Dr. Diah Imaningrum Susanti, S.H., M.Hum.', 'sub' => 'Dekan Fakultas Hukum (FH)', 'email' => 'fh@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Kode B • FH', 'color' => 'bg-sky-600 text-white'],
+            ['label' => 'Admin Fakultas Hukum (FH)', 'sub' => 'admin.fh@widyakarya.ac.id', 'email' => 'admin.fh@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Admin • FH', 'color' => 'bg-amber-500 text-slate-950'],
             ['label' => 'Dekan Fakultas Teknik (FT)', 'sub' => 'Mesin, Sipil, SI eCommerce', 'email' => 'teknik@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Kode B • FT', 'color' => 'bg-sky-600 text-white'],
+            ['label' => 'Admin Fakultas Teknik (FT)', 'sub' => 'admin.ft@widyakarya.ac.id', 'email' => 'admin.ft@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Admin • FT', 'color' => 'bg-amber-500 text-slate-950'],
             ['label' => 'Dekan Fakultas Ekonomi & Bisnis (FEB)', 'sub' => 'Manajemen & Akuntansi', 'email' => 'feb@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Kode B • FEB', 'color' => 'bg-sky-600 text-white'],
+            ['label' => 'Admin Fakultas Ekonomi & Bisnis (FEB)', 'sub' => 'admin.feb@widyakarya.ac.id', 'email' => 'admin.feb@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Admin • FEB', 'color' => 'bg-amber-500 text-slate-950'],
             ['label' => 'Dekan Fakultas Pertanian (FP)', 'sub' => 'Agribisnis & Teknologi Pangan', 'email' => 'pertanian@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Kode B • FP', 'color' => 'bg-sky-600 text-white'],
+            ['label' => 'Admin Fakultas Pertanian (FP)', 'sub' => 'admin.fp@widyakarya.ac.id', 'email' => 'admin.fp@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Admin • FP', 'color' => 'bg-amber-500 text-slate-950'],
             ['label' => 'HMJ Sistem Informasi eCommerce', 'sub' => 'hmjsi@widyakarya.ac.id', 'email' => 'hmjsi@widyakarya.ac.id', 'password' => 'password', 'badge' => 'Kode B • HMJ', 'color' => 'bg-sky-600 text-white'],
         ]],
     ];

@@ -16,7 +16,25 @@
             </div>
         @endif
 
-        <div class="card">
+        <div class="card"
+             x-data="{
+                kodePengirim: @js(old('kode_pengirim_surat', $surat->kode_pengirim_surat ?? $kodePengirimDefault)),
+                kodeBidang: @js(old('kode_bidang', $surat->kode_bidang ?? '')),
+                nomorBerikutnya: @js($nomorBerikutnya),
+                nomorSaatIni: @js($komponenNomorSaatIni),
+                bulan: @js($bulanNomor),
+                tahun: @js($tahunNomor),
+                get nomorPreview() {
+                    if (!this.kodePengirim || !this.kodeBidang) return 'Pilih kode pengirim dan kode bidang';
+                    const existing = this.nomorSaatIni && this.nomorSaatIni.kode_pengirim === this.kodePengirim
+                        ? this.nomorSaatIni
+                        : null;
+                    const sequence = existing ? existing.urut : (this.nomorBerikutnya[this.kodePengirim] || 1);
+                    const month = existing ? existing.bulan : this.bulan;
+                    const year = existing ? existing.tahun : this.tahun;
+                    return `${String(sequence).padStart(3, '0')}/${this.kodePengirim}/${this.kodeBidang}/${month}/${year}`;
+                }
+             }">
             <div class="card-header">
                 <div>
                     <h2 class="card-title">{{ $isEdit ? ($isRevision ? 'Perbarui dan Kirim Ulang Pengajuan' : 'Perbarui Pengajuan') : 'Formulir Pengajuan Surat' }}</h2>
@@ -31,28 +49,40 @@
                     @method('PUT')
                 @endif
 
-                <div>
-                    <label for="nomor_surat" class="form-label">Nomor Surat <span class="text-rose-600">*</span></label>
-                    <input id="nomor_surat" name="nomor_surat" value="{{ old('nomor_surat', $surat->nomor_surat) }}"
-                           required maxlength="100" class="form-input" placeholder="Masukkan nomor yang tercantum pada surat">
-                    @error('nomor_surat') <p class="mt-1 text-xs text-rose-700">{{ $message }}</p> @enderror
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                        <label for="kode_pengirim_surat" class="form-label">Pengirim <span class="text-rose-600">*</span></label>
+                        <select id="kode_pengirim_surat" name="kode_pengirim_surat" x-model="kodePengirim" required class="form-input">
+                            @foreach($kodePengirimOptions as $kode => $nama)
+                                <option value="{{ $kode }}">{{ $nama }} ({{ $kode }})</option>
+                            @endforeach
+                        </select>
+                        @error('kode_pengirim_surat') <p class="mt-1 text-xs text-rose-700">{{ $message }}</p> @enderror
+                    </div>
+                    <div>
+                        <label for="kode_bidang" class="form-label">Kode Bidang <span class="text-rose-600">*</span></label>
+                        <select id="kode_bidang" name="kode_bidang" x-model="kodeBidang" required class="form-input">
+                            <option value="">Pilih kode bidang</option>
+                            @foreach($kodeBidangPilihan as $bidang)
+                                <option value="{{ $bidang->kode_bidang }}">{{ $bidang->kode_bidang }} — {{ $bidang->nama_bidang }}</option>
+                            @endforeach
+                        </select>
+                        @error('kode_bidang') <p class="mt-1 text-xs text-rose-700">{{ $message }}</p> @enderror
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label for="nomor_surat" class="form-label">Nomor Surat Otomatis</label>
+                        <input id="nomor_surat" x-ref="nomor" :value="nomorPreview" disabled class="form-input bg-slate-100 font-mono disabled:cursor-not-allowed disabled:opacity-100">
+                        <p class="mt-1 text-[11px] text-slate-500">Urutan per kode pengirim dan tahun; Admin Rektorat dapat memperbarui Kode Bidang saat validasi.</p>
+                    </div>
                 </div>
 
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
+                    <div class="sm:col-span-2">
                         <label for="tanggal_surat" class="form-label">Tanggal Surat <span class="text-rose-600">*</span></label>
                         <input id="tanggal_surat" type="date" name="tanggal_surat"
                                value="{{ old('tanggal_surat', $surat->tanggal_surat?->format('Y-m-d') ?? now()->toDateString()) }}"
                                required class="form-input">
                         @error('tanggal_surat') <p class="mt-1 text-xs text-rose-700">{{ $message }}</p> @enderror
-                    </div>
-                    <div>
-                        <label for="sifat_surat" class="form-label">Sifat Surat <span class="text-rose-600">*</span></label>
-                        <select id="sifat_surat" name="sifat_surat" required class="form-input">
-                            <option value="Biasa" @selected(old('sifat_surat', $surat->sifat_surat) === 'Biasa')>Biasa</option>
-                            <option value="Urgent" @selected(old('sifat_surat', $surat->sifat_surat) === 'Urgent')>Urgent</option>
-                        </select>
-                        @error('sifat_surat') <p class="mt-1 text-xs text-rose-700">{{ $message }}</p> @enderror
                     </div>
                 </div>
 
@@ -74,7 +104,7 @@
                     </p>
                 </div>
 
-                @if($errors->has('nomor_surat') || $errors->has('perihal') || $errors->has('tanggal_surat') || $errors->has('sifat_surat') || $errors->has('tautan_dokumen'))
+                @if($errors->has('kode_pengirim_surat') || $errors->has('kode_bidang') || $errors->has('perihal') || $errors->has('tanggal_surat') || $errors->has('tautan_dokumen'))
                     <div class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                         Periksa kembali isian yang ditandai sebelum mengirim.
                     </div>

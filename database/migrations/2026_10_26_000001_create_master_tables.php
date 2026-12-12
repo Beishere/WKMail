@@ -23,7 +23,7 @@ return new class extends Migration
             $table->increments('id_unit');
             $table->string('nama_unit', 150);
             $table->enum('jenis_unit', [
-                'rektorat', 'wakil_rektor', 'unit_teknis', 'fakultas', 'hmj', 'alumni', 'yayasan', 'eksternal',
+                'rektorat', 'wakil_rektor', 'unit_teknis', 'fakultas', 'program_studi', 'hmj', 'alumni', 'yayasan', 'eksternal',
             ]);
             $table->unsignedInteger('id_induk')->nullable();
             $table->timestamps();

@@ -20,9 +20,10 @@ Aplikasi web manajemen dan disposisi surat masuk universitas berbasis **Laravel 
 - **Hak Akses per Peran**: Pengajuan melalui form hanya untuk pengirim internal (Fakultas/HMJ); Admin memverifikasi, Rektor memberi disposisi, Wakil Rektor meneruskan, dan Unit Teknis menindaklanjuti. Sebelum diperiksa Admin Rektorat, pengirim dapat mengedit pengajuan awal atau menghapusnya secara permanen; penghapusan juga membersihkan riwayat dan notifikasi WKMail terkait, tetapi tidak menghapus dokumen asli di Google Drive. Pengajuan yang sudah diminta revisi dapat diedit dan dikirim ulang, tetapi tidak dihapus.
 - **Registrasi Surat Eksternal**: Admin Rektorat mencatat surat fisik atau email atas nama pengirim eksternal, mengisi ringkasan, nomor dan tanggal surat, memilih sumber berdasarkan pengirim, serta mengunggah PDF asli. Teks PDF (termasuk hasil OCR untuk scan) dicatat terpisah dari ringkasan di dokumen Word; PDF asli tetap terarsip sebagai lampiran. Jika perlu perbaikan, surat kembali ke Admin; PDF pengganti menjadi aktif sementara PDF lama tetap tersedia dalam riwayat.
 - **Klasifikasi Surat**: Admin menetapkan Kode Sumber (A/B/C) dan Kode Bidang Departemen; Rektor menentukan tujuan disposisi tanpa saran tujuan dari Admin.
-- **Form Pengajuan Utama via Google Drive**: Pengirim mencatat nomor surat yang sudah tercantum pada dokumen, tanggal, perihal, sifat, dan tautan Google Drive/Docs. Tombol cetak membuka dokumen aslinya di Drive agar dicetak dari sana, bukan mencetak pratinjau WKMail. Nomor surat yang sama ditolak dalam tahun yang sama, tetapi dapat digunakan kembali pada tahun berbeda. Pengguna tetap perlu membagikan dokumen Drive kepada akun kampus yang berhak; login WKMail tidak memverifikasi atau mengubah izin Drive.
+- **Form Pengajuan Utama via Google Drive**: Pengirim memilih kode pengirim dan kode bidang; WKMail menerbitkan nomor otomatis dengan format `urut/pengirim/bidang/bulan-romawi/tahun`. Urutan terpisah per kode pengirim dan tahun, sehingga fakultas/prodi memiliki urutan masing-masing dan kembali ke awal setiap tahun. Admin Rektorat dapat mengoreksi kode bidang saat validasi; nomor surat ikut diperbarui dan perubahan dicatat. Tombol cetak membuka dokumen aslinya di Drive. Pengguna tetap perlu membagikan dokumen Drive kepada akun kampus yang berhak; login WKMail tidak mengubah izin Drive.
 - **Nomor Agenda oleh Admin**: Saat memvalidasi dan menentukan kode sumber, Admin Rektorat menerbitkan nomor agenda `A-001`, `B-001`, atau `C-001`. Urutan terpisah per kode sumber dan tahun; nomor agenda dan tautan ditampilkan pada detail, antrean, pencarian, serta laporan.
-- **Editor Surat Opsional**: Pengirim dapat memilih jalur terpisah untuk menulis di WKMail atau mengunduh dan mengimpor dokumen Word. Nomor surat tetap diisi saat pengajuan dan tidak diganti ketika Admin mengklasifikasi surat.
+- **Editor Surat Opsional**: Pengirim dapat memilih jalur terpisah untuk menulis di WKMail atau mengunduh dan mengimpor dokumen Word. Nomor yang dihasilkan otomatis disinkronkan ke isi surat.
+- **Akun Admin Fakultas Tingkat V**: Admin FT, FEB, FH, dan FP bertindak sebagai pengirim tingkat V, dengan pilihan kode pengirim sesuai fakultasnya. Dekan dan admin fakultas dapat memilih kode fakultas atau prodi; akun HMJ Sistem Informasi dibatasi pada kode SI.
 - **Integrasi Penuh Microsoft Word (.docx)**:
   - Ekspor/unduh draf surat ber-Kop Surat Resmi UKWK dalam format `.docx`.
   - Impor kembali berkas `.docx` hasil edit dengan ekstraksi otomatis ke form web.
@@ -138,6 +139,8 @@ npm run build
 # 8. Jalankan server lokal
 php artisan serve
 ```
+
+Untuk database yang sudah berisi data dan tidak ingin di-reset, jalankan `php artisan migrate`, lalu `php artisan db:seed --class="Database\Seeders\NomorSuratUnitSeeder"` untuk menambahkan kode unit program studi dan akun demo Admin Fakultas.
 
 Akses aplikasi di browser melalui: **http://localhost:8000** (atau port yang ditampilkan terminal).
 

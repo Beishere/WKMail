@@ -13,6 +13,7 @@ class Unit extends Model
         'wakil_rektor' => 'Wakil Rektor',
         'unit_teknis' => 'Unit Teknis',
         'fakultas' => 'Fakultas',
+        'program_studi' => 'Program Studi',
         'hmj' => 'HMJ',
         'alumni' => 'Alumni',
         'yayasan' => 'Yayasan',
@@ -21,7 +22,7 @@ class Unit extends Model
 
     protected $table = 'unit';
     protected $primaryKey = 'id_unit';
-    protected $fillable = ['nama_unit', 'jenis_unit', 'id_induk'];
+    protected $fillable = ['nama_unit', 'jenis_unit', 'id_induk', 'kode_pengirim_surat'];
 
     public function induk(): BelongsTo
     {

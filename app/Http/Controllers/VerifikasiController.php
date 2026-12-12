@@ -58,6 +58,7 @@ class VerifikasiController extends Controller
                 : ['required', 'string', 'max:100'],
             'kode_sumber' => ['required', Rule::in($kodeSumberDiizinkan), 'exists:kategori_sumber,kode_sumber'],
             'kode_bidang' => ['required', 'exists:kode_bidang,kode_bidang'],
+            'sifat_surat' => ['sometimes', 'required', Rule::in(['Biasa', 'Urgent'])],
             'catatan_admin' => ['nullable', 'string', 'max:1000'],
         ]);
         if (! $surat->nomor_surat && Surat::where('nomor_surat', $data['nomor_surat'])

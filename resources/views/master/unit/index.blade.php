@@ -26,6 +26,7 @@
                 <tr>
                     <th>Nama Unit</th>
                     <th>Jenis Unit</th>
+                    <th>Kode Pengirim Surat</th>
                     <th>Unit Induk</th>
                     <th>Kode Sumber Default</th>
                     <th>Pengguna</th>
@@ -37,6 +38,7 @@
                     <tr>
                         <td class="font-semibold text-slate-800">{{ $u->nama_unit }}</td>
                         <td><span class="badge bg-slate-100 text-slate-700 ring-slate-400/20">{{ $u->jenis_label }}</span></td>
+                        <td class="font-mono text-xs">{{ $u->kode_pengirim_surat ?? '—' }}</td>
                         <td class="text-xs text-slate-500">{{ $u->induk?->nama_unit ?? '—' }}</td>
                         <td class="font-mono text-xs">Kode {{ $u->kode_sumber_default }}</td>
                         <td class="text-xs">{{ $u->pengguna_count }} akun</td>

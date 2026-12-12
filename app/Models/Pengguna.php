@@ -63,7 +63,7 @@ class Pengguna extends Authenticatable
     public function isPengirimInternal(): bool
     {
         return $this->isPengirim()
-            && in_array($this->unit?->jenis_unit, ['fakultas', 'hmj', 'alumni'], true);
+            && in_array($this->unit?->jenis_unit, ['fakultas', 'program_studi', 'hmj', 'alumni'], true);
     }
 
     public function getInisialAttribute(): string
@@ -156,7 +156,7 @@ class Pengguna extends Authenticatable
 
         return [
             'level' => 'Tingkat V • Civitas Akademika',
-            'jabatan' => 'Fakultas / Prodi / HMJ / Alumni',
+            'jabatan' => 'Fakultas / Prodi / HMJ / Admin Fakultas',
             'sidebar_bg' => 'bg-gradient-to-b from-[#0c4a6e] via-[#075985] to-[#171a4a]',
             'topbar_border' => 'border-b-2 border-[#ed6623]',
             'banner_bg' => 'bg-gradient-to-r from-[#0c4a6e] via-[#2d338c] to-[#ed6623]',

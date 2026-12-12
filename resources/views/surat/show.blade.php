@@ -378,11 +378,20 @@
                             <select name="kode_bidang" required class="form-input">
                                 <option value="">— Pilih Kode Bidang —</option>
                                 @foreach($bidang as $b)
-                                    <option value="{{ $b->kode_bidang }}" @selected(old('kode_bidang') === $b->kode_bidang)>
+                                    <option value="{{ $b->kode_bidang }}" @selected(old('kode_bidang', $surat->kode_bidang) === $b->kode_bidang)>
                                         Kode {{ $b->kode_bidang }} — {{ $b->nama_bidang }}
                                     </option>
                                 @endforeach
                             </select>
+                        </div>
+
+                        <div>
+                            <label class="form-label">Sifat Surat <span class="text-rose-600">*</span></label>
+                            <select name="sifat_surat" required class="form-input">
+                                <option value="Biasa" @selected(old('sifat_surat', $surat->sifat_surat) === 'Biasa')>Biasa</option>
+                                <option value="Urgent" @selected(old('sifat_surat', $surat->sifat_surat) === 'Urgent')>Urgent</option>
+                            </select>
+                            @error('sifat_surat') <p class="mt-1 text-xs text-rose-700">{{ $message }}</p> @enderror
                         </div>
 
                         <div>

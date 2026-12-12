@@ -29,6 +29,18 @@
             </div>
 
             <div>
+                <label class="form-label">Kode Pengirim Surat</label>
+                <select name="kode_pengirim_surat" class="form-input">
+                    <option value="">— Tidak Ada —</option>
+                    @foreach(['FT', 'SI', 'TM', 'TS', 'FEB', 'MNJ', 'AKN', 'FH', 'FP', 'AGR', 'FTP'] as $kode)
+                        <option value="{{ $kode }}" @selected(old('kode_pengirim_surat', $unit->kode_pengirim_surat) === $kode)>{{ $kode }}</option>
+                    @endforeach
+                </select>
+                @error('kode_pengirim_surat') <p class="mt-1 text-xs text-rose-700">{{ $message }}</p> @enderror
+                <p class="form-hint">Wajib untuk jenis Program Studi; akun unit ini akan dibatasi pada kode tersebut.</p>
+            </div>
+
+            <div>
                 <label class="form-label">Unit Induk (Hierarki)</label>
                 <select name="id_induk" class="form-input">
                     <option value="">— Tidak Ada Induk —</option>

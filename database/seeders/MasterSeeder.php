@@ -23,7 +23,7 @@ class MasterSeeder extends Seeder
             [Role::REKTOR, 'Rektor UKWK', 'Pimpinan Tertinggi Universitas Katolik Widya Karya (Periode 2024–2028) pemberi disposisi kepada Wakil Rektor.'],
             [Role::WAKIL_REKTOR, 'Wakil Rektor UKWK', 'Pimpinan Koordinasi Bidang (Akademik, Administrasi Umum & Keuangan, Kemahasiswaan & Alumni) yang meneruskan disposisi ke Biro & Unit Pendukung.'],
             [Role::UNIT_TEKNIS, 'Biro & Unit Pendukung', 'Pelaksana teknis UKWK (BAA, BAU, BKA, LPPM, LPM, PUSTIK) yang menindaklanjuti disposisi dan mengunggah bukti penyelesaian.'],
-            [Role::PENGIRIM, 'Pengirim Surat', 'Yayasan PTK Adisucipto, Fakultas (FEB, FT, FH, FP), Prodi, dan HMJ. Surat dari mitra eksternal dicatat oleh Admin Rektorat.'],
+            [Role::PENGIRIM, 'Pengirim Surat', 'Yayasan PTK Adisucipto, Dekan dan Admin Fakultas (FEB, FT, FH, FP), Program Studi, serta HMJ. Surat dari mitra eksternal dicatat oleh Admin Rektorat.'],
         ])->mapWithKeys(fn ($r) => [$r[0] => Role::create(['kode_role' => $r[0], 'nama_role' => $r[1], 'deskripsi' => $r[2]])]);
 
         // ------------------------------------------------------------ UNIT (Sesuai Struktur Organisasi widyakarya.ac.id)
@@ -37,10 +37,10 @@ class MasterSeeder extends Seeder
         $lppm = Unit::create(['nama_unit' => 'LPPM - Lembaga Penelitian dan Pengabdian Masyarakat', 'jenis_unit' => 'unit_teknis', 'id_induk' => $wr1->id_unit]);
         $lpm = Unit::create(['nama_unit' => 'LPM - Lembaga Penjaminan Mutu', 'jenis_unit' => 'unit_teknis', 'id_induk' => $wr1->id_unit]);
         $pustik = Unit::create(['nama_unit' => 'PUSTIK - Pusat Teknologi Informasi dan Komunikasi', 'jenis_unit' => 'unit_teknis', 'id_induk' => $wr2->id_unit]);
-        $feb = Unit::create(['nama_unit' => 'Fakultas Ekonomi dan Bisnis (FEB)', 'jenis_unit' => 'fakultas']);
-        $ft = Unit::create(['nama_unit' => 'Fakultas Teknik (FT)', 'jenis_unit' => 'fakultas']);
-        $fh = Unit::create(['nama_unit' => 'Fakultas Hukum (FH)', 'jenis_unit' => 'fakultas']);
-        $fp = Unit::create(['nama_unit' => 'Fakultas Pertanian (FP)', 'jenis_unit' => 'fakultas']);
+        $feb = Unit::create(['nama_unit' => 'Fakultas Ekonomi dan Bisnis (FEB)', 'jenis_unit' => 'fakultas', 'kode_pengirim_surat' => 'FEB']);
+        $ft = Unit::create(['nama_unit' => 'Fakultas Teknik (FT)', 'jenis_unit' => 'fakultas', 'kode_pengirim_surat' => 'FT']);
+        $fh = Unit::create(['nama_unit' => 'Fakultas Hukum (FH)', 'jenis_unit' => 'fakultas', 'kode_pengirim_surat' => 'FH']);
+        $fp = Unit::create(['nama_unit' => 'Fakultas Pertanian (FP)', 'jenis_unit' => 'fakultas', 'kode_pengirim_surat' => 'FP']);
         $hmjSi = Unit::create(['nama_unit' => 'HMJ Sistem Informasi eCommerce', 'jenis_unit' => 'hmj', 'id_induk' => $ft->id_unit]);
         $yayasan = Unit::create(['nama_unit' => 'Yayasan PTK Adisucipto Malang', 'jenis_unit' => 'yayasan']);
         // ------------------------------------------------------------ KODE SUMBER
@@ -139,5 +139,7 @@ class MasterSeeder extends Seeder
                 'status_aktif' => true,
             ]);
         }
+
+        $this->call(NomorSuratUnitSeeder::class);
     }
 }

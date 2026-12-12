@@ -32,6 +32,11 @@ class LoginAccountSelectionTest extends TestCase
             ->assertSee('Kepala PUSTIK UKWK')
             ->assertSee('pustik@widyakarya.ac.id')
             ->assertSee('password')
+            ->assertSee('Admin Fakultas Teknik (FT)')
+            ->assertSee('admin.ft@widyakarya.ac.id')
+            ->assertSee('admin.feb@widyakarya.ac.id')
+            ->assertSee('admin.fh@widyakarya.ac.id')
+            ->assertSee('admin.fp@widyakarya.ac.id')
             ->assertDontSee('Alur:')
             ->assertDontSee('LPPM / LPM / PUSTIK UKWK');
     }
@@ -84,6 +89,10 @@ class LoginAccountSelectionTest extends TestCase
             'lpm@widyakarya.ac.id' => 'password',
             'pustik@widyakarya.ac.id' => 'password',
             'yayasan@widyakarya.ac.id' => 'password',
+            'admin.ft@widyakarya.ac.id' => 'password',
+            'admin.feb@widyakarya.ac.id' => 'password',
+            'admin.fh@widyakarya.ac.id' => 'password',
+            'admin.fp@widyakarya.ac.id' => 'password',
             'feb@widyakarya.ac.id' => 'password',
             'teknik@widyakarya.ac.id' => 'password',
             'fh@widyakarya.ac.id' => 'password',

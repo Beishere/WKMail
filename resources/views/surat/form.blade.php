@@ -24,11 +24,27 @@
                 importingWord: false,
                 wordStatus: '',
                 wordError: '',
+                kodePengirim: @js(old('kode_pengirim_surat', $surat->kode_pengirim_surat ?? $kodePengirimDefault)),
+                kodeBidang: @js(old('kode_bidang', $surat->kode_bidang ?? '')),
+                nomorBerikutnya: @js($nomorBerikutnya),
+                nomorSaatIni: @js($komponenNomorSaatIni),
+                bulanNomor: @js($bulanNomor),
+                tahunNomor: @js($tahunNomor),
                 isiSurat: @js(old('isi_surat', $surat->isi_surat ?? '')),
                 signatureUrl: @js($signatureUrl),
                 kopUrl: '{{ $initialTpl?->path_kop ? route('template.kop', $initialTpl) : asset('kop-ukwk.jpeg') }}',
                 fileTplUrl: '{{ $initialTpl?->path_file_template ? route('template.unduh', $initialTpl) : asset('kop-ukwk.docx') }}',
                 fileTplNama: '{{ $initialTpl?->nama_file_template ?? 'Kop-Surat-UKWK.docx' }}',
+                get nomorPreview() {
+                    if (!this.kodePengirim || !this.kodeBidang) return 'Pilih kode pengirim dan kode bidang';
+                    const existing = this.nomorSaatIni && this.nomorSaatIni.kode_pengirim === this.kodePengirim
+                        ? this.nomorSaatIni
+                        : null;
+                    const sequence = existing ? existing.urut : (this.nomorBerikutnya[this.kodePengirim] || 1);
+                    const month = existing ? existing.bulan : this.bulanNomor;
+                    const year = existing ? existing.tahun : this.tahunNomor;
+                    return `${String(sequence).padStart(3, '0')}/${this.kodePengirim}/${this.kodeBidang}/${month}/${year}`;
+                },
                 get signaturePreview() {
                     const lines = String(this.isiSurat || '').replace(/\r\n?/g, '\n').trim().split('\n');
                     const marker = /^(Scientia\s+ad\s+Laborem|Hormat\s+kami)\s*,?$/i;
@@ -98,7 +114,6 @@
                         _token: '{{ csrf_token() }}',
                         nomor_surat: this.$refs.nomor ? this.$refs.nomor.value : '',
                         tanggal_surat: this.$refs.tanggal ? this.$refs.tanggal.value : '',
-                        sifat_surat: this.$refs.sifat ? this.$refs.sifat.value : 'Biasa',
                         perihal: this.$refs.perihal ? this.$refs.perihal.value : '',
                         isi_surat: this.$refs.isi ? this.$refs.isi.value : '',
                     };
@@ -136,12 +151,6 @@
                         }
                         if (data.perihal && this.$refs.perihal) {
                             this.$refs.perihal.value = data.perihal;
-                        }
-                        if (data.sifat_surat && this.$refs.sifat) {
-                            this.$refs.sifat.value = data.sifat_surat;
-                        }
-                        if (data.nomor_surat && this.$refs.nomor) {
-                            this.$refs.nomor.value = data.nomor_surat;
                         }
                         if (typeof data.isi_surat === 'string' && this.$refs.isi) {
                             this.isiSurat = data.isi_surat;
@@ -193,26 +202,34 @@
                         </select>
                     </div>
 
-                    <div class="sm:col-span-2 lg:col-span-4">
-                        <label for="nomor_surat" class="form-label">Nomor Surat <span class="text-rose-600">*</span></label>
-                        <input x-ref="nomor" id="nomor_surat" name="nomor_surat"
-                               value="{{ old('nomor_surat', $surat->nomor_surat) }}" required maxlength="100"
-                               @input="sinkronkanNomor()" class="form-input" placeholder="Nomor yang tercantum pada surat">
+                    <div class="lg:col-span-3">
+                        <label for="kode_pengirim_surat" class="form-label">Pengirim <span class="text-rose-600">*</span></label>
+                        <select id="kode_pengirim_surat" name="kode_pengirim_surat" x-model="kodePengirim"
+                                @change="$nextTick(() => sinkronkanNomor())" required class="form-input">
+                            @foreach($kodePengirimOptions as $kode => $nama)
+                                <option value="{{ $kode }}">{{ $nama }} ({{ $kode }})</option>
+                            @endforeach
+                        </select>
                     </div>
-
-                    <div class="lg:col-span-2">
+                    <div class="lg:col-span-3">
+                        <label for="kode_bidang" class="form-label">Kode Bidang <span class="text-rose-600">*</span></label>
+                        <select id="kode_bidang" name="kode_bidang" x-model="kodeBidang"
+                                @change="$nextTick(() => sinkronkanNomor())" required class="form-input">
+                            <option value="">Pilih kode bidang</option>
+                            @foreach($kodeBidangPilihan as $bidang)
+                                <option value="{{ $bidang->kode_bidang }}">{{ $bidang->kode_bidang }} — {{ $bidang->nama_bidang }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="lg:col-span-3">
+                        <label for="nomor_surat" class="form-label">Nomor Surat Otomatis</label>
+                        <input x-ref="nomor" id="nomor_surat" :value="nomorPreview" disabled class="form-input bg-slate-100 font-mono disabled:cursor-not-allowed disabled:opacity-100">
+                    </div>
+                    <div class="lg:col-span-6">
                         <label class="form-label">Tanggal Surat <span class="text-rose-600">*</span></label>
                         <input x-ref="tanggal" type="date" name="tanggal_surat"
                                value="{{ old('tanggal_surat', $surat->tanggal_surat?->format('Y-m-d') ?? now()->toDateString()) }}"
                                required class="form-input">
-                    </div>
-
-                    <div class="lg:col-span-2">
-                        <label class="form-label">Sifat Surat <span class="text-rose-600">*</span></label>
-                        <select x-ref="sifat" name="sifat_surat" required class="form-input">
-                            <option value="Biasa" @selected(old('sifat_surat', $surat->sifat_surat) === 'Biasa')>Biasa</option>
-                            <option value="Urgent" @selected(old('sifat_surat', $surat->sifat_surat) === 'Urgent')>Urgent</option>
-                        </select>
                     </div>
                 </div>
 
@@ -232,7 +249,7 @@
                 </div>
 
                 <p class="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-                    Masukkan nomor yang sudah tercantum pada surat. Nomor agenda akan diterbitkan Admin Rektorat saat surat diklasifikasi.
+                    Nomor surat dibuat otomatis berdasarkan kode pengirim dan kode bidang. Admin Rektorat dapat mengoreksi kode bidang saat validasi; nomor agenda tetap diterbitkan terpisah oleh Admin.
                 </p>
 
                 <!-- Panel Integrasi Microsoft Word (.docx) -->

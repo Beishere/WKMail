@@ -7,10 +7,12 @@ use App\Models\KategoriSumber;
 use App\Models\KodeBidang;
 use App\Models\Lampiran;
 use App\Models\Notifikasi;
+use App\Models\Pengguna;
 use App\Models\Surat;
 use App\Models\TemplateSurat;
 use App\Models\Unit;
 use App\Services\DisposisiService;
+use App\Services\NomorSuratService;
 use App\Services\PdfTextExtractionService;
 use App\Services\WordSuratService;
 use Illuminate\Http\JsonResponse;
@@ -31,6 +33,7 @@ class SuratController extends Controller
 
     public function __construct(
         protected DisposisiService $service,
+        protected NomorSuratService $nomorSuratService,
         protected PdfTextExtractionService $pdfTextExtraction,
         protected WordSuratService $wordService,
     ) {}
@@ -39,8 +42,14 @@ class SuratController extends Controller
     public function index(Request $request): View
     {
         $user = $request->user();
+        $sort = in_array($request->query('sort'), ['nomor', 'tanggal', 'perihal', 'pengirim', 'kode', 'status'], true)
+            ? $request->query('sort')
+            : null;
+        $direction = in_array($request->query('direction'), ['asc', 'desc'], true)
+            ? $request->query('direction')
+            : 'asc';
 
-        $surat = Surat::query()->visibleTo($user)
+        $query = Surat::query()->visibleTo($user)
             ->with('pengirim.unit', 'bidang')
             ->withCount(['riwayat as jumlah_permintaan_revisi' => fn ($query) => $query->where('status', Surat::PERLU_REVISI)])
             ->cari($request->q)
@@ -49,14 +58,44 @@ class SuratController extends Controller
             ->when($request->kode_sumber, fn ($q, $v) => $q->where('kode_sumber', $v))
             ->when($request->kode_bidang, fn ($q, $v) => $q->where('kode_bidang', $v))
             ->when($request->dari, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
-            ->when($request->sampai, fn ($q, $v) => $q->whereDate('created_at', '<=', $v))
-            ->when($user->isPengirim(), fn ($q) => $q
-                ->orderByRaw("CASE WHEN sifat_surat = 'Urgent' THEN 0 ELSE 1 END")
+            ->when($request->sampai, fn ($q, $v) => $q->whereDate('created_at', '<=', $v));
+
+        if ($sort !== null) {
+            switch ($sort) {
+                case 'nomor':
+                    $query->orderByRaw("CASE WHEN surat.nomor_surat IS NULL OR surat.nomor_surat = '' THEN 1 ELSE 0 END")
+                        ->orderBy('surat.nomor_surat', $direction);
+                    break;
+                case 'tanggal':
+                    $query->orderByRaw('CASE WHEN surat.tanggal_surat IS NULL THEN 1 ELSE 0 END')
+                        ->orderBy('surat.tanggal_surat', $direction);
+                    break;
+                case 'perihal':
+                    $query->orderBy('surat.perihal', $direction);
+                    break;
+                case 'pengirim':
+                    $query->orderByRaw(
+                        "COALESCE((SELECT nama FROM pengguna WHERE pengguna.id_pengguna = surat.id_pengirim), surat.nama_pengirim_eksternal, '') {$direction}"
+                    );
+                    break;
+                case 'kode':
+                    $query->orderBy('surat.kode_sumber', $direction)
+                        ->orderBy('surat.kode_bidang', $direction);
+                    break;
+                case 'status':
+                    $query->orderBy('surat.status_terkini', $direction);
+                    break;
+            }
+            $query->orderBy('surat.id_surat', $direction);
+        } elseif ($user->isPengirim()) {
+            $query->orderByRaw("CASE WHEN sifat_surat = 'Urgent' THEN 0 ELSE 1 END")
                 ->orderByRaw('COALESCE(tanggal_diterima, created_at) DESC')
-                ->orderByDesc('id_surat'))
-            ->when(! $user->isPengirim(), fn ($q) => $q->latest())
-            ->paginate(7)
-            ->withQueryString();
+                ->orderByDesc('id_surat');
+        } else {
+            $query->latest();
+        }
+
+        $surat = $query->paginate(7)->withQueryString();
 
         return view('surat.index', [
             'surat' => $surat,
@@ -69,19 +108,19 @@ class SuratController extends Controller
     {
         abort_unless($request->user()->isPengirimInternal(), 403, 'Hanya pengirim internal yang dapat mengajukan surat.');
 
-        return view('surat.link-form', [
+        return view('surat.link-form', array_merge([
             'surat' => new Surat(['tanggal_surat' => now(), 'sifat_surat' => 'Biasa']),
-        ]);
+        ], $this->dataFormNomor($request->user())));
     }
 
     public function createEditor(Request $request): View
     {
         abort_unless($request->user()->isPengirimInternal(), 403, 'Hanya pengirim internal yang dapat mengajukan surat.');
 
-        return view('surat.form', [
+        return view('surat.form', array_merge([
             'surat' => new Surat(['tanggal_surat' => now(), 'sifat_surat' => 'Biasa']),
             'templates' => TemplateSurat::orderBy('nama_template')->get(),
-        ]);
+        ], $this->dataFormNomor($request->user())));
     }
 
     public function store(Request $request): RedirectResponse
@@ -89,10 +128,10 @@ class SuratController extends Controller
         abort_unless($request->user()->isPengirimInternal(), 403, 'Hanya pengirim internal yang dapat mengajukan surat.');
 
         $data = $request->validate([
-            'nomor_surat' => ['required', 'string', 'max:100'],
+            'kode_pengirim_surat' => ['required', Rule::in(array_keys($this->nomorSuratService->pilihanKodePengirim($request->user())))],
+            'kode_bidang' => ['required', 'exists:kode_bidang,kode_bidang'],
             'perihal' => ['required', 'string', 'max:255'],
             'tanggal_surat' => ['required', 'date'],
-            'sifat_surat' => ['required', Rule::in(['Biasa', 'Urgent'])],
             'tautan_dokumen' => [
                 'required', 'url:https', 'max:2048',
                 function (string $attribute, mixed $value, \Closure $fail): void {
@@ -103,8 +142,6 @@ class SuratController extends Controller
                 },
             ],
         ]);
-        $this->pastikanNomorSuratTersedia($data['nomor_surat'], $data['tanggal_surat']);
-
         $surat = $this->service->kirimSurat($request->user(), $data);
 
         return redirect()->route('surat.show', $surat)
@@ -117,17 +154,15 @@ class SuratController extends Controller
 
         $data = $request->validate([
             'id_template' => ['nullable', 'exists:template_surat,id_template'],
-            'nomor_surat' => ['required', 'string', 'max:100'],
+            'kode_pengirim_surat' => ['required', Rule::in(array_keys($this->nomorSuratService->pilihanKodePengirim($request->user())))],
+            'kode_bidang' => ['required', 'exists:kode_bidang,kode_bidang'],
             'perihal' => ['required', 'string', 'max:255'],
             'isi_surat' => ['nullable', 'string'],
             'tanggal_surat' => ['required', 'date'],
-            'sifat_surat' => ['required', Rule::in(['Biasa', 'Urgent'])],
             'file_word_edit' => ['nullable', 'file', 'max:10240', 'mimes:docx'],
             'lampiran' => ['nullable', 'array', 'max:5'],
             'lampiran.*' => self::LAMPIRAN_RULES,
         ]);
-        $this->pastikanNomorSuratTersedia($data['nomor_surat'], $data['tanggal_surat']);
-
         $files = $request->file('lampiran', []);
         if ($request->hasFile('file_word_edit')) {
             $wordFile = $request->file('file_word_edit');
@@ -215,13 +250,16 @@ class SuratController extends Controller
         $this->pastikanBisaRevisi($request, $surat);
 
         if ($surat->tautan_dokumen) {
-            return view('surat.link-form', ['surat' => $surat]);
+            return view('surat.link-form', array_merge(
+                ['surat' => $surat],
+                $this->dataFormNomor($request->user(), $surat)
+            ));
         }
 
         return view('surat.form', [
             'surat' => $surat->load('lampiran'),
             'templates' => TemplateSurat::orderBy('nama_template')->get(),
-        ]);
+        ] + $this->dataFormNomor($request->user(), $surat));
     }
 
     public function update(Request $request, Surat $surat): RedirectResponse
@@ -230,10 +268,10 @@ class SuratController extends Controller
 
         if ($surat->tautan_dokumen) {
             $data = $request->validate([
-                'nomor_surat' => ['required', 'string', 'max:100'],
+                'kode_pengirim_surat' => ['required', Rule::in(array_keys($this->nomorSuratService->pilihanKodePengirim($request->user())))],
+                'kode_bidang' => ['required', 'exists:kode_bidang,kode_bidang'],
                 'perihal' => ['required', 'string', 'max:255'],
                 'tanggal_surat' => ['required', 'date'],
-                'sifat_surat' => ['required', Rule::in(['Biasa', 'Urgent'])],
                 'tautan_dokumen' => [
                     'required', 'url:https', 'max:2048',
                     function (string $attribute, mixed $value, \Closure $fail): void {
@@ -244,7 +282,6 @@ class SuratController extends Controller
                     },
                 ],
             ]);
-            $this->pastikanNomorSuratTersedia($data['nomor_surat'], $data['tanggal_surat'], $surat);
             $sedangDirevisi = $surat->status_terkini === Surat::PERLU_REVISI;
             $this->service->kirimUlang($surat, $request->user(), $data);
 
@@ -255,16 +292,15 @@ class SuratController extends Controller
         }
 
         $data = $request->validate([
-            'nomor_surat' => ['required', 'string', 'max:100'],
+            'kode_pengirim_surat' => ['required', Rule::in(array_keys($this->nomorSuratService->pilihanKodePengirim($request->user())))],
+            'kode_bidang' => ['required', 'exists:kode_bidang,kode_bidang'],
             'perihal' => ['required', 'string', 'max:255'],
             'isi_surat' => ['nullable', 'string'],
             'tanggal_surat' => ['required', 'date'],
-            'sifat_surat' => ['required', Rule::in(['Biasa', 'Urgent'])],
             'file_word_edit' => ['nullable', 'file', 'max:10240', 'mimes:docx'],
             'lampiran' => ['nullable', 'array', 'max:5'],
             'lampiran.*' => self::LAMPIRAN_RULES,
         ]);
-        $this->pastikanNomorSuratTersedia($data['nomor_surat'], $data['tanggal_surat'], $surat);
 
         $files = $request->file('lampiran', []);
         if ($request->hasFile('file_word_edit')) {
@@ -300,19 +336,24 @@ class SuratController extends Controller
             ->with('success', 'Pengajuan dan seluruh riwayat WKMail terkait berhasil dihapus. Dokumen di Google Drive tidak ikut dihapus.');
     }
 
-    private function pastikanNomorSuratTersedia(string $nomor, string $tanggal, ?Surat $suratDikecualikan = null): void
+    /** @return array<string, mixed> */
+    private function dataFormNomor(Pengguna $pengguna, ?Surat $surat = null): array
     {
-        $tahun = (int) \Illuminate\Support\Carbon::parse($tanggal)->year;
-        $query = Surat::where('nomor_surat', $nomor)->where('tahun_nomor_surat', $tahun);
-        if ($suratDikecualikan) {
-            $query->where('id_surat', '!=', $suratDikecualikan->getKey());
-        }
+        $kodePengirim = $this->nomorSuratService->pilihanKodePengirim($pengguna);
+        abort_if($kodePengirim === [], 403, 'Unit akun ini belum memiliki kode pengirim surat.');
 
-        if ($query->exists()) {
-            throw ValidationException::withMessages([
-                'nomor_surat' => 'Nomor surat tersebut sudah digunakan pada tahun yang sama.',
-            ]);
-        }
+        return [
+            'kodePengirimOptions' => $kodePengirim,
+            'kodePengirimDefault' => $this->nomorSuratService->kodePengirimDefault($pengguna),
+            'nomorBerikutnya' => $this->nomorSuratService->nomorBerikutnya(array_keys($kodePengirim)),
+            'komponenNomorSaatIni' => $this->nomorSuratService->komponen($surat?->nomor_surat),
+            'bulanNomor' => [
+                1 => 'I', 2 => 'II', 3 => 'III', 4 => 'IV', 5 => 'V', 6 => 'VI',
+                7 => 'VII', 8 => 'VIII', 9 => 'IX', 10 => 'X', 11 => 'XI', 12 => 'XII',
+            ][(int) now()->format('n')],
+            'tahunNomor' => (int) now()->format('Y'),
+            'kodeBidangPilihan' => KodeBidang::orderBy('kode_bidang')->get(),
+        ];
     }
 
     public function hapusLampiran(Request $request, Lampiran $lampiran): RedirectResponse
@@ -440,7 +481,6 @@ class SuratController extends Controller
         $data = $request->validate([
             'nomor_surat' => ['nullable', 'string', 'max:100'],
             'tanggal_surat' => ['nullable', 'string', 'max:50'],
-            'sifat_surat' => ['nullable', 'string', 'max:20'],
             'perihal' => ['nullable', 'string', 'max:255'],
             'isi_surat' => ['nullable', 'string'],
         ]);

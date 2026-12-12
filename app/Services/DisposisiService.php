@@ -28,23 +28,30 @@ use RuntimeException;
  */
 class DisposisiService
 {
+    public function __construct(protected NomorSuratService $nomorSuratService) {}
+
     // ================================================================ PENGIRIM
 
     /** @param UploadedFile[] $files */
     public function kirimSurat(Pengguna $pengirim, array $data, array $files = []): Surat
     {
         return DB::transaction(function () use ($pengirim, $data, $files) {
+            $nomorSurat = isset($data['kode_pengirim_surat'], $data['kode_bidang'])
+                ? $this->nomorSuratService->terbitkan($data['kode_pengirim_surat'], $data['kode_bidang'])
+                : ($data['nomor_surat'] ?? null);
             $surat = Surat::create([
-                'nomor_surat' => $data['nomor_surat'] ?? null,
+                'nomor_surat' => $nomorSurat,
+                'kode_pengirim_surat' => $data['kode_pengirim_surat'] ?? null,
+                'kode_bidang' => $data['kode_bidang'] ?? null,
                 'perihal' => $data['perihal'],
                 'nama_kegiatan' => $data['nama_kegiatan'] ?? $data['perihal'],
                 'isi_surat' => $this->sinkronkanNomorDalamIsi(
                     $data['isi_surat'] ?? null,
-                    $data['nomor_surat'] ?? null
+                    $nomorSurat
                 ),
                 'tautan_dokumen' => $data['tautan_dokumen'] ?? null,
                 'tanggal_surat' => $data['tanggal_surat'] ?? now()->toDateString(),
-                'sifat_surat' => $data['sifat_surat'] ?? 'Biasa',
+                'sifat_surat' => 'Biasa',
                 'id_template' => $data['id_template'] ?? null,
                 'id_pengirim' => $pengirim->id_pengguna,
                 'tanggal_diterima' => now(),
@@ -164,13 +171,29 @@ class DisposisiService
 
             $statusSebelumEdit = $suratTerkunci->status_terkini;
             $surat->setRawAttributes($suratTerkunci->getAttributes(), true);
+            $kodePengirim = $data['kode_pengirim_surat'] ?? $surat->kode_pengirim_surat;
+            $kodeBidang = $data['kode_bidang'] ?? $surat->kode_bidang;
+            $nomorSurat = $surat->nomor_surat;
+            if ($kodePengirim && $kodeBidang) {
+                if (! $surat->kode_pengirim_surat || $kodePengirim !== $surat->kode_pengirim_surat) {
+                    $nomorSurat = $this->nomorSuratService->terbitkan($kodePengirim, $kodeBidang);
+                } elseif ($kodeBidang !== $surat->kode_bidang) {
+                    $nomorSurat = $this->nomorSuratService->ubahKodeBidang(
+                        (string) $surat->nomor_surat,
+                        $kodeBidang,
+                        $surat->id_surat
+                    );
+                }
+            }
             $surat->update([
-                'nomor_surat' => $data['nomor_surat'] ?? $surat->nomor_surat,
+                'nomor_surat' => $nomorSurat,
+                'kode_pengirim_surat' => $kodePengirim,
+                'kode_bidang' => $kodeBidang,
                 'perihal' => $data['perihal'],
                 'nama_kegiatan' => $data['nama_kegiatan'] ?? $data['perihal'],
                 'isi_surat' => $this->sinkronkanNomorDalamIsi(
                     $data['isi_surat'] ?? null,
-                    $data['nomor_surat'] ?? $surat->nomor_surat
+                    $nomorSurat
                 ),
                 'tautan_dokumen' => $data['tautan_dokumen'] ?? null,
                 'tanggal_surat' => $data['tanggal_surat'] ?? $surat->tanggal_surat,
@@ -245,6 +268,7 @@ class DisposisiService
                 ]);
             }
             $surat->setRawAttributes($suratTerkunci->getAttributes(), true);
+            $nomorSebelumValidasi = $surat->nomor_surat;
 
             $nomorAgenda = $surat->nomor_agenda;
             $tahunAgenda = $surat->tahun_agenda;
@@ -254,6 +278,7 @@ class DisposisiService
             $perubahan = [
                 'kode_sumber' => $data['kode_sumber'],
                 'kode_bidang' => $data['kode_bidang'],
+                'sifat_surat' => $data['sifat_surat'] ?? $surat->sifat_surat,
                 'nomor_agenda' => $nomorAgenda,
                 'tahun_agenda' => $tahunAgenda,
                 'id_unit_saran' => null,
@@ -261,14 +286,25 @@ class DisposisiService
                 'tanggal_diterima' => $surat->tanggal_diterima ?? now(),
                 'status_terkini' => Surat::DIVALIDASI,
             ];
+            if ($surat->kode_pengirim_surat && $surat->kode_bidang !== $data['kode_bidang']) {
+                $perubahan['nomor_surat'] = $this->nomorSuratService->ubahKodeBidang(
+                    (string) $surat->nomor_surat,
+                    $data['kode_bidang'],
+                    $surat->id_surat
+                );
+            }
             if (! $surat->nomor_surat && ! empty($data['nomor_surat'])) {
                 $perubahan['nomor_surat'] = $data['nomor_surat'];
             }
             $surat->update($perubahan);
 
             $surat->load('kategoriSumber', 'bidang');
+            $perubahanNomor = $surat->nomor_surat !== $nomorSebelumValidasi
+                ? "Nomor surat diperbarui menjadi {$surat->nomor_surat}; "
+                : '';
             $ket = "Divalidasi & diklasifikasi: kode {$surat->kode_klasifikasi} "
                 ."({$surat->kategoriSumber?->nama_kategori} / {$surat->bidang?->nama_bidang}); "
+                .$perubahanNomor
                 ."nomor agenda {$surat->nomor_agenda}/{$surat->tahun_agenda} diterbitkan.";
             $this->catat($surat, $admin, Surat::DIVALIDASI, $ket);
 
